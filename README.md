@@ -1,0 +1,77 @@
+# TrueScribe — a stylus-first PDF & EPUB reader for Android
+
+Modeled after Samsung Notes' PDF annotation flow, with the navigation it lacks.
+
+## What it does
+
+**Stylus-first input**
+- Fingers always navigate: swipe to turn pages, scroll, pinch to zoom, double-tap to zoom, and tap the left or right edge to turn the page.
+- The stylus always draws with the selected tool. You never switch between a "read" mode and a "draw" mode.
+- Palm rejection: finger touches are ignored while the pen is down or hovering.
+- To erase without switching tools, hold the S Pen side button or use the eraser end of the stylus.
+- Optional "Draw with finger" (in the ⋮ menu): one finger draws and two fingers navigate.
+- Low-latency stylus input (unbuffered dispatch, using every historical touch sample).
+
+**Tools**
+- Pressure-sensitive pen.
+- Highlighter that blends with multiply, so the text stays crisp underneath.
+- Stroke eraser, with "Clear this page".
+- **Straight lines**: a toggle per tool, with **Snap to 90°**, which locks lines to exactly horizontal or vertical. It's on by default for the highlighter.
+- Hold-to-straighten: pause at the end of any stroke and it snaps into a straight line. Keep moving to adjust it.
+- Undo and redo. One eraser swipe counts as one undo step.
+
+**Navigation**: one panel on the left, so the hand that isn't holding the pen can use it
+- **Contents**: a collapsible outline tree. The current chapter is highlighted and scrolled into view, with Expand all / Collapse buttons.
+- **Marks (bookmarks)**: tap the ribbon in the top bar to bookmark a page. Each bookmark is named after its chapter automatically, and you can rename or delete it. Bookmarked pages show a ribbon on the page itself.
+- **Search**: full-text search of searchable PDFs and EPUBs as you type. Results are grouped by page, with chapter names and highlighted snippets. A floating "3 of 27 ▲▼" bar lets you step through matches while reading.
+- **Pages**: a thumbnail grid you can filter to All, Bookmarked or Annotated pages.
+- Page scrubber with the chapter name, volume-key page turning, and a choice of swiping page by page or scrolling continuously.
+- Dark pages, and an EPUB text size setting.
+
+**File library (the home screen)**
+- Recent, Favorites, Annotated and All files views, plus search, sorting (last opened, date added, title) and a grid or list layout.
+- Reading progress shown on each item.
+- Star any file to make it a favorite. Long-press a file to rename, share, export or delete it.
+- Opens files from other apps through "Open with…" and "Share…".
+
+## Storage design (fast to load)
+
+The original documents are **never rewritten**.
+
+- Imported files are copied into private app storage (`files/books/<id>.pdf|epub`), so they open instantly and keep working if the source app later revokes access.
+- Ink and highlights live in the app's own compact binary format: `files/ink/<id>.mink` (see `InkStore` in `data/Ink.kt`). It holds page-space float triples and loads in milliseconds. Files are written atomically.
+- Bookmarks and reading position are stored in `files/meta/<id>.json`, as MuPDF location bookmarks, so they survive EPUB re-flow.
+- Annotations are merged into a PDF **only when you export**, using ⋮ → *Save PDF with annotations…* or *Share PDF with annotations*. They're written as standard PDF ink annotations, so Acrobat and other readers can see and edit them.
+
+## Building
+
+The project uses Kotlin, Jetpack Compose and MuPDF (`com.artifex.mupdf:fitz:1.28.5`) for rendering, search and outlines. It requires Android 10 (API 29) or later.
+
+**Option A — Android Studio:** Open the folder and press Run. Android Studio downloads Gradle 8.11.1 and the dependencies, including MuPDF from `maven.ghostscript.com`.
+
+**Option B — GitHub Actions (no local setup):** Push the project to a GitHub repository. The included `.github/workflows/build.yml` builds a debug APK on every push. Download it from the run's *Artifacts* section and sideload it.
+
+**Option C — command line:** With the Android SDK installed and `ANDROID_HOME` set, run `./gradlew assembleDebug`. The APK is written to `app/build/outputs/apk/debug/`.
+
+## Notes and limits
+
+- Scanned PDFs are only searchable if they contain a text layer (OCR).
+- EPUB pages re-flow, so EPUB ink is stored separately for each text size: changing the size shows the marks made at that size. Bookmarks follow the text at any size.
+- Merging annotations into the file works for PDFs only. Pen pressure is flattened to an average width in the exported PDF.
+- **License:** this repository is MIT, but MuPDF is AGPL-3.0, so a built APK as a whole falls under the AGPL. Personal use is fine. If you distribute the app, its source must also be AGPL, unless you buy a commercial MuPDF license from Artifex.
+
+## Code map
+
+```
+app/src/main/java/app/margin/reader/
+  MainActivity.kt          navigation, "Open with…" intents, volume keys
+  pdf/MuDoc.kt             MuPDF wrapper (single render thread): render, outline, search, links, export
+  data/Ink.kt              Stroke model + .mink binary format + undo/redo
+  data/Library.kt          file library (import, favorites, recents), per-document meta
+  data/Export.kt           merge-on-export, share, save-as
+  reader/ReaderView.kt     page surface: layout, tiled hi-res zoom, gestures, stylus ink, straight/90° lines
+  reader/ReaderController.kt  per-document state: bookmarks, search, autosave
+  ui/LibraryScreen.kt      file menu
+  ui/ReaderScreen.kt       top bar, tool palette, page scrubber
+  ui/ReaderPanel.kt        Contents / Marks / Search / Pages panel
+```
