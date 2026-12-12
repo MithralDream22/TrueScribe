@@ -32,6 +32,17 @@ object ToolIcons {
             fill = "M14.4,3.2 C15,2.6 16,2.6 16.6,3.2 L20.8,7.4 C21.4,8 21.4,9 20.8,9.6 L12.8,17.6 L6.4,11.2 Z M5.3,12.3 L11.7,18.7 L10.4,20 L6.2,20 L3.2,17 C2.6,16.4 2.6,15.4 3.2,14.8 Z",
             stroke = "M13,20.5 L21,20.5", strokeWidth = 1.6f)
     }
+    /** Text marker: a "T" over a marker bar — marks real document text. */
+    val TextMarker: ImageVector by lazy {
+        icon("TextMarker",
+            fill = "M5,3.5 L19,3.5 L19,6.5 L13.6,6.5 L13.6,15 L10.4,15 L10.4,6.5 L5,6.5 Z M3.5,17.5 L20.5,17.5 L20.5,21 L3.5,21 Z")
+    }
+    /** Text cursor (I-beam) for the selector tool. */
+    val Select: ImageVector by lazy {
+        icon("Select",
+            stroke = "M8.5,3.5 C10.5,3.5 12,4.2 12,6 C12,4.2 13.5,3.5 15.5,3.5 M12,6 L12,18 M8.5,20.5 C10.5,20.5 12,19.8 12,18 C12,19.8 13.5,20.5 15.5,20.5 M9.5,12 L14.5,12",
+            strokeWidth = 1.8f)
+    }
     /** Straight line with a right-angle marker: "straight lines that snap to 90°". */
     val StraightLine: ImageVector by lazy {
         icon("StraightLine", stroke = "M4,19 L20,19 M4,19 L4,5 M4,14 L9,14 L9,19", strokeWidth = 2f)

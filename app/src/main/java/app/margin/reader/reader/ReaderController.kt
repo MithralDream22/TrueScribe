@@ -1,6 +1,13 @@
 package app.margin.reader.reader
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.RectF
+import androidx.compose.ui.unit.IntRect
+import app.margin.reader.data.HighlightStore
+import app.margin.reader.data.TextHighlight
+import app.margin.reader.pdf.TextSelection
 import android.content.Intent
 import android.net.Uri
 import android.util.LruCache
@@ -36,7 +43,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-enum class PanelTab { CONTENTS, BOOKMARKS, SEARCH, PAGES }
+enum class PanelTab { CONTENTS, BOOKMARKS, NOTES, SEARCH, PAGES }
 
 /**
  * State and actions for one open document. Owns the [ReaderView], the MuPDF document and the ink.
@@ -92,6 +99,25 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     private var searchJob: Job? = null
     private val hitsByPage = HashMap<Int, MutableList<FloatArray>>()
 
+    // Text-marker highlights & notes
+    val highlights = mutableStateListOf<TextHighlight>()
+    private val highlightStore = HighlightStore(Library.notesFile(initial.id))
+    var selection by mutableStateOf<TextSelection?>(null)
+        private set
+    var selectionFinal by mutableStateOf(false)
+        private set
+    var activeHighlightId by mutableStateOf<String?>(null)
+        private set
+    /** Where the selection toolbar / highlight popup should point (view pixels). */
+    var overlayAnchor by mutableStateOf<IntRect?>(null)
+        private set
+    /** Highlight whose note editor is open. */
+    var noteEditorFor by mutableStateOf<String?>(null)
+    /** Highlight to reveal once the document is open (deep links from the Notes view or shared notes). */
+    var pendingFocusId: String? = null
+
+    val activeHighlight: TextHighlight? get() = highlights.firstOrNull { it.id == activeHighlightId }
+
     private val thumbCache = LruCache<Int, ImageBitmap>(120)
     private var saveJob: Job? = null
 
@@ -131,6 +157,12 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
             Library.updateEntry(entry.id) { it.copy(lastOpenedAt = System.currentTimeMillis(), pageCount = d.pageCount) }
 
+            highlights.clear()
+            highlights.addAll(withContext(Dispatchers.IO) { highlightStore.load() })
+            if (isEpub) relocateHighlights()
+            pushHighlights()
+            pendingFocusId?.let { id -> pendingFocusId = null; delay(150); focusHighlight(id) }
+
             outline = d.outline()
             flatOutline = flatten(outline)
             if (isEpub) refreshBookmarkPages()
@@ -158,7 +190,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         val e = entry
         val d = doc
         val p = page
-        val annotated = (store?.totalStrokes() ?: 0) > 0
+        val annotated = (store?.totalStrokes() ?: 0) > 0 || highlights.isNotEmpty()
         MarginApp.appScope.launch {
             val mark = d?.markForPage(p) ?: -1L
             val m = meta.copy(lastPage = p, positionMark = mark)
@@ -200,6 +232,24 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {}
+    }
+
+    override fun onSelectionChanged(selection: TextSelection?, final: Boolean) {
+        this.selection = selection
+        selectionFinal = final
+        if (selection != null) activeHighlightId = null
+    }
+
+    override fun onTextMarked(selection: TextSelection) {
+        createHighlight(selection, tools.textColor, openNote = false)
+    }
+
+    override fun onHighlightTapped(id: String?) {
+        activeHighlightId = id
+    }
+
+    override fun onOverlayAnchor(rect: RectF?) {
+        overlayAnchor = rect?.let { IntRect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
     }
 
     private fun refreshUndo() {
@@ -265,6 +315,9 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
             outline = d.outline()
             flatOutline = flatten(outline)
             refreshBookmarkPages()
+            view.clearSelection()
+            relocateHighlights()
+            pushHighlights()
             if (searchQuery.isNotBlank()) runSearch()
             Library.saveMeta(entry.id, meta)
         }
@@ -374,6 +427,154 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         activeHit = -1
         searching = false
         view.setSearchHits(emptyMap(), null)
+    }
+
+    // ================================================================== text highlights & notes
+
+    /** Highlights that can be drawn in the current layout (EPUB ones are tied to a font size). */
+    private fun renderable(h: TextHighlight) = !isEpub || (h.em == meta.em && h.quads.isNotEmpty())
+
+    private fun pushHighlights() {
+        view.textHighlights = highlights.filter { renderable(it) }.groupBy { it.page }
+        view.activeHighlightId = activeHighlightId
+    }
+
+    private fun saveHighlights() {
+        val snapshot = highlights.toList()
+        val annotated = snapshot.isNotEmpty() || (ink?.totalStrokes() ?: 0) > 0
+        MarginApp.appScope.launch {
+            withContext(Dispatchers.IO) { highlightStore.save(snapshot) }
+            Library.updateEntry(entry.id) { it.copy(annotated = annotated) }
+        }
+    }
+
+    fun createHighlight(sel: TextSelection, color: Int, openNote: Boolean) {
+        scope.launch {
+            val mark = doc?.markForPage(sel.page) ?: -1L
+            val h = TextHighlight(
+                id = UUID.randomUUID().toString(),
+                page = sel.page,
+                quads = sel.quads,
+                text = sel.text,
+                color = color,
+                mark = mark,
+                em = if (isEpub) meta.em else 0f,
+            )
+            highlights.add(h)
+            view.clearSelection()
+            pushHighlights()
+            saveHighlights()
+            if (openNote) {
+                activeHighlightId = h.id
+                view.activeHighlightId = h.id
+                noteEditorFor = h.id
+            }
+        }
+    }
+
+    private fun updateHighlight(id: String, block: (TextHighlight) -> TextHighlight) {
+        val i = highlights.indexOfFirst { it.id == id }
+        if (i < 0) return
+        highlights[i] = block(highlights[i]).copy(updatedAt = System.currentTimeMillis())
+        pushHighlights()
+        saveHighlights()
+    }
+
+    fun setHighlightColor(id: String, color: Int) = updateHighlight(id) { it.copy(color = color) }
+
+    fun setHighlightNote(id: String, note: String) = updateHighlight(id) { it.copy(note = note.trim()) }
+
+    /** Removes a highlight and returns it so the UI can offer Undo. */
+    fun deleteHighlight(id: String): TextHighlight? {
+        val h = highlights.firstOrNull { it.id == id } ?: return null
+        highlights.remove(h)
+        if (activeHighlightId == id) dismissPopup()
+        pushHighlights()
+        saveHighlights()
+        return h
+    }
+
+    fun restoreHighlight(h: TextHighlight) {
+        if (highlights.any { it.id == h.id }) return
+        highlights.add(h)
+        pushHighlights()
+        saveHighlights()
+    }
+
+    fun dismissPopup() {
+        activeHighlightId = null
+        view.activeHighlightId = null
+    }
+
+    fun clearSelection() = view.clearSelection()
+
+    /** The "hyperlink" from the Notes view back into the document. */
+    fun focusHighlight(id: String) {
+        val h = highlights.firstOrNull { it.id == id } ?: return
+        if (renderable(h)) {
+            view.focusHighlight(h)
+            activeHighlightId = h.id
+        } else {
+            // EPUB highlight made at another text size and not found: go to its place.
+            scope.launch {
+                val p = if (h.mark != -1L) doc?.pageForMark(h.mark) ?: h.page else h.page
+                view.goToPage(p)
+            }
+        }
+    }
+
+    fun copyText(text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(entry.title, text))
+    }
+
+    fun searchFor(text: String) {
+        view.clearSelection()
+        searchQuery = text.take(80)
+        panelTab = PanelTab.SEARCH
+        panelOpen = true
+        runSearch()
+    }
+
+    fun linkFor(h: TextHighlight): String = "truescribe://note/${entry.id}/${h.id}"
+
+    fun sortedHighlights(): List<TextHighlight> = highlights.sortedWith(compareBy({ it.page }, { it.top }))
+
+    /** All notes as Markdown, each with a truescribe:// link back to its passage. */
+    fun shareNotes(onlyWithNotes: Boolean) {
+        val list = sortedHighlights().filter { !onlyWithNotes || it.hasNote }
+        if (list.isEmpty()) return
+        val md = buildString {
+            append("# ").append(entry.title).append(" — notes\n\n")
+            for (h in list) {
+                val chapter = chapterFor(h.page)?.title
+                append("> ").append(h.text).append("\n\n")
+                if (h.hasNote) append(h.note).append("\n\n")
+                append("[Page ${h.page + 1}${if (chapter != null) " · $chapter" else ""}](${linkFor(h)})\n\n---\n\n")
+            }
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${entry.title} — notes")
+            putExtra(Intent.EXTRA_TEXT, md)
+        }
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** EPUB: re-attach highlights made at another font size by finding their text again. */
+    private suspend fun relocateHighlights() {
+        val d = doc ?: return
+        val em = meta.em
+        var changed = false
+        for (i in highlights.indices) {
+            val h = highlights[i]
+            if (h.em == em) continue
+            val near = if (h.mark != -1L) d.pageForMark(h.mark).takeIf { it >= 0 } ?: h.page else h.page
+            val found = d.locateText(h.text, near) ?: continue
+            highlights[i] = h.copy(page = found.first, quads = found.second, em = em)
+            changed = true
+        }
+        if (changed) saveHighlights()
     }
 
     // ================================================================== thumbnails

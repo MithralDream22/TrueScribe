@@ -14,6 +14,8 @@ import com.artifex.mupdf.fitz.PDFAnnotation
 import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Page
 import com.artifex.mupdf.fitz.Point
+import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.StructuredText
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -42,6 +44,15 @@ data class OutlineNode(
 
 /** One search hit: a list of quads, each quad = 8 floats (ul, ur, ll, lr). */
 class SearchHit(val page: Int, val indexOnPage: Int, val quads: List<FloatArray>, val snippet: String, val matchStart: Int, val matchLength: Int)
+
+/** A run of selected document text on one page. Points are page space, in reading order. */
+class TextSelection(
+    val page: Int,
+    val quads: List<FloatArray>,
+    val text: String,
+    val ax: Float, val ay: Float,
+    val bx: Float, val by: Float,
+)
 
 /** Reflowable (EPUB) layout parameters. Width is fixed; height follows the screen aspect. */
 data class ReflowLayout(val width: Float, val height: Float, val em: Float)
@@ -74,7 +85,22 @@ class MuDoc private constructor(
         }
     }
 
+    private val textCache = object : LruCache<Int, StructuredText>(4) {
+        override fun entryRemoved(evicted: Boolean, key: Int, oldValue: StructuredText, newValue: StructuredText?) {
+            try { oldValue.destroy() } catch (_: Throwable) {}
+        }
+    }
+
     // ---------------------------------------------------------------- MuPDF-thread helpers
+
+    private fun text(index: Int): StructuredText {
+        textCache.get(index)?.let { return it }
+        val st = cached(index).page.toStructuredText()
+        textCache.put(index, st)
+        return st
+    }
+
+    private fun quadArray(q: Quad) = floatArrayOf(q.ul_x, q.ul_y, q.ur_x, q.ur_y, q.ll_x, q.ll_y, q.lr_x, q.lr_y)
 
     private fun cached(index: Int): CachedPage {
         pageCache.get(index)?.let { return it }
@@ -91,6 +117,7 @@ class MuDoc private constructor(
     }
 
     private fun initPages() {
+        textCache.evictAll()
         pageCache.evictAll()
         pageCount = doc.countPages()
         if (pageCount <= 0) { boxes = emptyArray(); return }
@@ -194,6 +221,65 @@ class MuDoc private constructor(
         convert(raw, 0)
     }
 
+    // ---------------------------------------------------------------- text selection
+
+    /**
+     * The word under a page-space point, or null when there is no text there (e.g. a scanned
+     * page without an OCR layer, or white space between paragraphs).
+     */
+    suspend fun wordAt(index: Int, x: Float, y: Float): TextSelection? = withContext(MuThread.dispatcher) {
+        if (index !in 0 until pageCount) return@withContext null
+        try {
+            val st = text(index)
+            val a = Point(x, y); val b = Point(x, y)
+            val q = st.snapSelection(a, b, StructuredText.SELECT_WORDS) ?: return@withContext null
+            val tol = 4f
+            val x0 = minOf(q.ul_x, q.ll_x) - tol; val x1 = maxOf(q.ur_x, q.lr_x) + tol
+            val y0 = minOf(q.ul_y, q.ur_y) - tol; val y1 = maxOf(q.ll_y, q.lr_y) + tol
+            if (x < x0 || x > x1 || y < y0 || y > y1 || x1 - x0 <= 2 * tol) return@withContext null
+            buildSelection(st, index, a.x, a.y, b.x, b.y)
+        } catch (e: Throwable) { null }
+    }
+
+    /** Text between two page-space points (reading order). Optionally snapped to whole words. */
+    suspend fun selectRange(index: Int, ax: Float, ay: Float, bx: Float, by: Float, words: Boolean): TextSelection? =
+        withContext(MuThread.dispatcher) {
+            if (index !in 0 until pageCount) return@withContext null
+            try {
+                val st = text(index)
+                val a = Point(ax, ay); val b = Point(bx, by)
+                if (words) st.snapSelection(a, b, StructuredText.SELECT_WORDS)
+                buildSelection(st, index, a.x, a.y, b.x, b.y)
+            } catch (e: Throwable) { null }
+        }
+
+    private fun buildSelection(st: StructuredText, index: Int, ax: Float, ay: Float, bx: Float, by: Float): TextSelection? {
+        val a = Point(ax, ay); val b = Point(bx, by)
+        val quads = st.highlight(a, b)?.map { quadArray(it) } ?: emptyList()
+        if (quads.isEmpty()) return null
+        val txt = st.copy(a, b) ?: ""
+        return TextSelection(index, quads, txt.replace(Regex("\\s+"), " ").trim(), ax, ay, bx, by)
+    }
+
+    /**
+     * Finds [text] on or near [nearPage]; used to re-attach EPUB highlights after a re-flow.
+     */
+    suspend fun locateText(text: String, nearPage: Int, radius: Int = 2): Pair<Int, List<FloatArray>>? =
+        withContext(MuThread.dispatcher) {
+            val needle = text.take(400)
+            if (needle.isBlank()) return@withContext null
+            val order = ArrayList<Int>()
+            order += nearPage
+            for (d in 1..radius) { order += nearPage + d; order += nearPage - d }
+            for (p in order) {
+                if (p !in 0 until pageCount) continue
+                val hits = try { cached(p).page.search(needle) } catch (e: Throwable) { null } ?: continue
+                val first = hits.firstOrNull() ?: continue
+                return@withContext Pair(p, first.map { quadArray(it) })
+            }
+            null
+        }
+
     /** Link under a page-space point: an internal page number, or an external URI. */
     suspend fun linkAt(index: Int, x: Float, y: Float): Pair<Int?, String?>? = withContext(MuThread.dispatcher) {
         if (index !in 0 until pageCount) return@withContext null
@@ -259,7 +345,7 @@ class MuDoc private constructor(
                 if (strokes.isEmpty() || pageIndex !in 0 until pdf.countPages()) continue
                 val page = pdf.loadPage(pageIndex) as PDFPage
                 for (s in strokes) {
-                    if (s.kind == ToolKind.ERASER) continue
+                    if (!s.kind.isInk) continue
                     val annot = page.createAnnotation(PDFAnnotation.TYPE_INK)
                     val c = s.color
                     annot.setColor(floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f))
@@ -283,6 +369,7 @@ class MuDoc private constructor(
     }
 
     suspend fun close() = withContext(MuThread.dispatcher) {
+        textCache.evictAll()
         pageCache.evictAll()
         doc.destroy()
     }

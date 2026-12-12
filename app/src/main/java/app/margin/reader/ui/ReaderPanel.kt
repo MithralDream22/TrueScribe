@@ -40,6 +40,13 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Comment
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
+import app.margin.reader.data.TextHighlight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
@@ -57,7 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -103,7 +110,7 @@ fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 IconButton(onClick = { ctrl.panelOpen = false }) { Icon(Icons.Filled.Close, "Close panel") }
             }
-            TabRow(selectedTabIndex = ctrl.panelTab.ordinal, containerColor = MaterialTheme.colorScheme.surface) {
+            ScrollableTabRow(selectedTabIndex = ctrl.panelTab.ordinal, containerColor = MaterialTheme.colorScheme.surface, edgePadding = 0.dp) {
                 PanelTab.entries.forEach { tab ->
                     Tab(
                         selected = ctrl.panelTab == tab,
@@ -113,6 +120,7 @@ fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
                                 when (tab) {
                                     PanelTab.CONTENTS -> Icons.Filled.List
                                     PanelTab.BOOKMARKS -> Icons.Filled.Bookmark
+                                    PanelTab.NOTES -> Icons.Filled.Comment
                                     PanelTab.SEARCH -> Icons.Filled.Search
                                     PanelTab.PAGES -> Icons.Filled.GridView
                                 }, null,
@@ -123,6 +131,7 @@ fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
                                 when (tab) {
                                     PanelTab.CONTENTS -> "Contents"
                                     PanelTab.BOOKMARKS -> "Marks"
+                                    PanelTab.NOTES -> "Notes"
                                     PanelTab.SEARCH -> "Search"
                                     PanelTab.PAGES -> "Pages"
                                 }, maxLines = 1,
@@ -135,6 +144,7 @@ fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
                 when (ctrl.panelTab) {
                     PanelTab.CONTENTS -> ContentsTab(ctrl, afterNavigate)
                     PanelTab.BOOKMARKS -> BookmarksTab(ctrl, afterNavigate)
+                    PanelTab.NOTES -> NotesTab(ctrl, afterNavigate)
                     PanelTab.SEARCH -> SearchTab(ctrl, afterNavigate)
                     PanelTab.PAGES -> PagesTab(ctrl, afterNavigate)
                 }
@@ -275,6 +285,94 @@ private fun BookmarksTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
             confirmButton = { TextButton(onClick = { ctrl.renameBookmark(b, text); renaming = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
+    }
+}
+
+// ====================================================================== notes
+
+/**
+ * Every text-marker highlight that has a note (or, optionally, all highlights), in reading order.
+ * Each entry links straight back to its passage in the document.
+ */
+@Composable
+private fun NotesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
+    var onlyNotes by remember { mutableStateOf(true) }
+    var confirmDelete by remember { mutableStateOf<TextHighlight?>(null) }
+    val all = ctrl.sortedHighlights()
+    val withNotes = all.filter { it.hasNote }
+    val list = if (onlyNotes) withNotes else all
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = onlyNotes, onClick = { onlyNotes = true }, label = { Text("Notes  ${withNotes.size}") })
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = !onlyNotes, onClick = { onlyNotes = false }, label = { Text("All highlights  ${all.size}") })
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { ctrl.shareNotes(onlyNotes) }, enabled = list.isNotEmpty()) {
+                Icon(Icons.Filled.Share, "Share notes with links")
+            }
+        }
+        if (list.isEmpty()) {
+            EmptyHint(
+                if (onlyNotes && all.isNotEmpty()) "None of your highlights has a note yet.\nTap a highlight in the document and choose Add note."
+                else "Mark text with the text marker (or long-press a word), then tap the mark to add a note. Notes are collected here with a link back to their passage."
+            )
+        } else {
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(list, key = { it.id }) { h ->
+                    NoteCard(
+                        ctrl, h,
+                        onOpen = { ctrl.focusHighlight(h.id); afterNavigate() },
+                        onEdit = { ctrl.noteEditorFor = h.id },
+                        onDelete = { if (h.hasNote) confirmDelete = h else ctrl.deleteHighlight(h.id) },
+                    )
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
+    confirmDelete?.let { h ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete highlight and note?") },
+            text = { Text(h.note, maxLines = 6, overflow = TextOverflow.Ellipsis) },
+            confirmButton = { TextButton(onClick = { ctrl.deleteHighlight(h.id); confirmDelete = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun NoteCard(ctrl: ReaderController, h: TextHighlight, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(
+                "“${h.text}”", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onOpen),
+            )
+            if (h.hasNote) {
+                Text(h.note, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp).clickable(onClick = onEdit))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // The hyperlink back to the passage.
+                Row(
+                    Modifier.weight(1f).clickable(onClick = onOpen).padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Link, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(6.dp))
+                    val chapter = ctrl.chapterFor(h.page)?.title
+                    Text(
+                        "Page ${h.page + 1}" + if (chapter != null) " · $chapter" else "",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                        textDecoration = TextDecoration.Underline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, if (h.hasNote) "Edit note" else "Add note") }
+                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete highlight") }
+            }
+        }
     }
 }
 

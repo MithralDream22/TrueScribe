@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,14 +37,26 @@ object KeyBus {
     var reader: ReaderController? = null
 }
 
+/** truescribe://note/<bookId>/<highlightId> */
+data class NoteLink(val bookId: String, val highlightId: String) {
+    companion object {
+        fun parse(uri: Uri): NoteLink? {
+            if (uri.scheme != "truescribe" || uri.host != "note") return null
+            val seg = uri.pathSegments
+            return if (seg.size >= 2) NoteLink(seg[0], seg[1]) else null
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private val incoming = mutableStateListOf<Uri>()
+    private val noteLink = mutableStateOf<NoteLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
-        setContent { MarginTheme { App(incoming) } }
+        setContent { MarginTheme { App(incoming, noteLink) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -57,7 +70,9 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        if (uri != null) incoming.add(uri)
+        if (uri == null) return
+        val link = NoteLink.parse(uri)
+        if (link != null) noteLink.value = link else incoming.add(uri)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -76,7 +91,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(incoming: SnapshotStateList<Uri>) {
+private fun App(incoming: SnapshotStateList<Uri>, noteLink: MutableState<NoteLink?>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -112,9 +127,22 @@ private fun App(incoming: SnapshotStateList<Uri>) {
         }
     }
 
+    var focusHighlight by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(noteLink.value) {
+        val link = noteLink.value ?: return@LaunchedEffect
+        noteLink.value = null
+        if (books.any { it.id == link.bookId }) {
+            focusHighlight = null
+            openId = link.bookId
+            focusHighlight = link.highlightId
+        } else {
+            snackbar.showSnackbar("That document is no longer in your library")
+        }
+    }
+
     val entry = openId?.let { id -> books.firstOrNull { it.id == id } }
     if (entry != null) {
-        key(entry.id) { ReaderScreen(entry, onClose = { openId = null }) }
+        key(entry.id) { ReaderScreen(entry, focusHighlightId = focusHighlight, onClose = { openId = null; focusHighlight = null }) }
     } else {
         LibraryScreen(
             importing = importing,

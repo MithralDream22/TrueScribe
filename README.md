@@ -20,7 +20,17 @@ Modeled after Samsung Notes' PDF annotation flow, with the navigation it lacks.
 - Hold-to-straighten: pause at the end of any stroke and it snaps into a straight line. Keep moving to adjust it.
 - Undo and redo. One eraser swipe counts as one undo step.
 
+**Text marking and notes** (on PDFs with a text layer, including OCR-processed scans, and on ebooks)
+- **Text marker** tool: drag the pen across text and it gets marked along the real text lines. Nothing is drawn as ink.
+- **Select** tool (I-beam cursor): drag the pen to select text. With a finger, **long-press** a word and drag to extend the selection. Blue handles adjust either end.
+- The selection toolbar offers: highlight in one of your three text-marker colours, highlight and add a note, copy, or search the document for the text.
+- Tap any mark to change its colour, add or edit a note, copy it or delete it (with Undo).
+- **Notes** tab: every annotated passage with its note, in reading order. Each entry has a link back to its exact spot in the document. You can share all notes as Markdown, and the links in the shared text (`truescribe://note/…`) open the app at the passage.
+
+**Presets**: the pen, highlighter and text marker each have three presets that apply to all your documents. Tap a preset dot to use it. Tap it again, or long-press it, to edit its colour and thickness.
+
 **Navigation**: one panel on the left, so the hand that isn't holding the pen can use it
+- **Notes**: your marked passages and notes, each with a link back to the text (see above).
 - **Contents**: a collapsible outline tree. The current chapter is highlighted and scrolled into view, with Expand all / Collapse buttons.
 - **Marks (bookmarks)**: tap the ribbon in the top bar to bookmark a page. Each bookmark is named after its chapter automatically, and you can rename or delete it. Bookmarked pages show a ribbon on the page itself.
 - **Search**: full-text search of searchable PDFs and EPUBs as you type. Results are grouped by page, with chapter names and highlighted snippets. A floating "3 of 27 ▲▼" bar lets you step through matches while reading.
@@ -40,6 +50,7 @@ The original documents are **never rewritten**.
 
 - Imported files are copied into private app storage (`files/books/<id>.pdf|epub`), so they open instantly and keep working if the source app later revokes access.
 - Ink and highlights live in the app's own compact binary format: `files/ink/<id>.mink` (see `InkStore` in `data/Ink.kt`). It holds page-space float triples and loads in milliseconds. Files are written atomically.
+- Text marks and notes are stored in `files/meta/<id>.notes.json`. EPUB marks are found again by their text after you change the font size.
 - Bookmarks and reading position are stored in `files/meta/<id>.json`, as MuPDF location bookmarks, so they survive EPUB re-flow.
 - Annotations are merged into a PDF **only when you export**, using ⋮ → *Save PDF with annotations…* or *Share PDF with annotations*. They're written as standard PDF ink annotations, so Acrobat and other readers can see and edit them.
 
@@ -55,7 +66,9 @@ The project uses Kotlin, Jetpack Compose and MuPDF (`com.artifex.mupdf:fitz:1.28
 
 ## Notes and limits
 
-- Scanned PDFs are only searchable if they contain a text layer (OCR).
+- Scanned PDFs can only be searched, selected and text-marked if they contain a text layer. The app does not run OCR itself.
+- A text selection stays on one page.
+- Text marks aren't part of ink undo/redo. Deleting a mark offers Undo instead.
 - EPUB pages re-flow, so EPUB ink is stored separately for each text size: changing the size shows the marks made at that size. Bookmarks follow the text at any size.
 - Merging annotations into the file works for PDFs only. Pen pressure is flattened to an average width in the exported PDF.
 - **License:** this repository is MIT, but MuPDF is AGPL-3.0, so a built APK as a whole falls under the AGPL. Personal use is fine. If you distribute the app, its source must also be AGPL, unless you buy a commercial MuPDF license from Artifex.

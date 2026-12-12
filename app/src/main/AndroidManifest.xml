@@ -30,6 +30,13 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/epub+zip" />
             </intent-filter>
+            <!-- Links from the Notes view / shared notes back to a highlighted passage. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="truescribe" android:host="note" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

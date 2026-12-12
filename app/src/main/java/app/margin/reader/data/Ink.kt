@@ -14,7 +14,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 enum class ToolKind(val code: Int) {
-    PEN(0), HIGHLIGHTER(1), ERASER(2);
+    /** Freehand ink tools. */
+    PEN(0), HIGHLIGHTER(1), ERASER(2),
+    /** Text tools: mark real document text (needs a text layer) or just select it. */
+    TEXT_MARKER(3), SELECT(4);
+
+    val isInk: Boolean get() = this == PEN || this == HIGHLIGHTER
 
     companion object {
         fun of(code: Int) = entries.firstOrNull { it.code == code } ?: PEN

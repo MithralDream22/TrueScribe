@@ -24,10 +24,12 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import app.margin.reader.data.InkStore
 import app.margin.reader.data.Stroke
+import app.margin.reader.data.TextHighlight
 import app.margin.reader.data.ToolKind
 import app.margin.reader.pdf.MuDoc
 import app.margin.reader.pdf.MuThread
 import app.margin.reader.pdf.PageBox
+import app.margin.reader.pdf.TextSelection
 import com.artifex.mupdf.fitz.Cookie
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
@@ -42,13 +44,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Everything the toolbar controls. Widths are in page points. */
+/** A tool preset: colour plus thickness in page points (thickness unused by the text marker). */
+data class Preset(val color: Int, val width: Float)
+
+/** Everything the toolbar controls. Each colour tool has three global, editable presets. */
 data class ToolConfig(
     val tool: ToolKind = ToolKind.PEN,
-    val penColor: Int = 0xFF1B1B1F.toInt(),
-    val penWidth: Float = 1.6f,
-    val hlColor: Int = 0xFFFFD54F.toInt(),
-    val hlWidth: Float = 11f,
+    val penPresets: List<Preset> = DEFAULT_PEN,
+    val penIndex: Int = 0,
+    val hlPresets: List<Preset> = DEFAULT_HL,
+    val hlIndex: Int = 0,
+    val textPresets: List<Preset> = DEFAULT_TEXT,
+    val textIndex: Int = 0,
     /** Every pen stroke becomes a straight line. */
     val penStraight: Boolean = false,
     /** Every highlighter stroke becomes a straight line. */
@@ -57,7 +64,51 @@ data class ToolConfig(
     val snap90: Boolean = true,
     /** Off = fingers only navigate (stylus-first). On = one finger draws, two fingers navigate. */
     val fingerDraws: Boolean = false,
-)
+) {
+    private fun List<Preset>.at(i: Int) = this[i.coerceIn(0, lastIndex)]
+    val penColor: Int get() = penPresets.at(penIndex).color
+    val penWidth: Float get() = penPresets.at(penIndex).width
+    val hlColor: Int get() = hlPresets.at(hlIndex).color
+    val hlWidth: Float get() = hlPresets.at(hlIndex).width
+    val textColor: Int get() = textPresets.at(textIndex).color
+
+    fun presets(kind: ToolKind): List<Preset>? = when (kind) {
+        ToolKind.PEN -> penPresets
+        ToolKind.HIGHLIGHTER -> hlPresets
+        ToolKind.TEXT_MARKER -> textPresets
+        else -> null
+    }
+
+    fun presetIndex(kind: ToolKind): Int = when (kind) {
+        ToolKind.PEN -> penIndex
+        ToolKind.HIGHLIGHTER -> hlIndex
+        ToolKind.TEXT_MARKER -> textIndex
+        else -> 0
+    }
+
+    fun selectPreset(kind: ToolKind, i: Int): ToolConfig = when (kind) {
+        ToolKind.PEN -> copy(penIndex = i)
+        ToolKind.HIGHLIGHTER -> copy(hlIndex = i)
+        ToolKind.TEXT_MARKER -> copy(textIndex = i)
+        else -> this
+    }
+
+    fun editPreset(kind: ToolKind, i: Int, p: Preset): ToolConfig {
+        fun List<Preset>.with(): List<Preset> = mapIndexed { k, old -> if (k == i) p else old }
+        return when (kind) {
+            ToolKind.PEN -> copy(penPresets = penPresets.with())
+            ToolKind.HIGHLIGHTER -> copy(hlPresets = hlPresets.with())
+            ToolKind.TEXT_MARKER -> copy(textPresets = textPresets.with())
+            else -> this
+        }
+    }
+
+    companion object {
+        val DEFAULT_PEN = listOf(Preset(0xFF1B1B1F.toInt(), 1.4f), Preset(0xFF1F4FA8.toInt(), 1.4f), Preset(0xFFC62828.toInt(), 2.4f))
+        val DEFAULT_HL = listOf(Preset(0xFFFFD54F.toInt(), 11f), Preset(0xFF9CE37D.toInt(), 11f), Preset(0xFFFF8FB1.toInt(), 11f))
+        val DEFAULT_TEXT = listOf(Preset(0xFFFFD54F.toInt(), 0f), Preset(0xFF9CE37D.toInt(), 0f), Preset(0xFF7FC8F8.toInt(), 0f))
+    }
+}
 
 enum class TapZone { LEFT, CENTER, RIGHT }
 
@@ -73,6 +124,14 @@ class ReaderView(context: Context) : View(context) {
         fun onCenterTap()
         fun onInkChanged()
         fun onExternalLink(uri: String)
+        /** Selection created/changed; [final] = the finger or pen has let go. */
+        fun onSelectionChanged(selection: TextSelection?, final: Boolean)
+        /** The text marker tool finished marking some text. */
+        fun onTextMarked(selection: TextSelection)
+        /** A text highlight was tapped (null = tapped elsewhere, dismiss). */
+        fun onHighlightTapped(id: String?)
+        /** Screen rect to anchor the selection toolbar or highlight popup to; null hides it. */
+        fun onOverlayAnchor(rect: RectF?)
     }
 
     var listener: Listener? = null
@@ -104,6 +163,13 @@ class ReaderView(context: Context) : View(context) {
 
     var bookmarkedPages: Set<Int> = emptySet()
         set(value) { field = value; invalidate() }
+
+    /** Text-marker highlights by page (only the ones that belong to the current layout). */
+    var textHighlights: Map<Int, List<TextHighlight>> = emptyMap()
+        set(value) { field = value; invalidate(); reportAnchor() }
+
+    var activeHighlightId: String? = null
+        set(value) { field = value; invalidate(); reportAnchor() }
 
     private var searchHits: Map<Int, List<FloatArray>> = emptyMap()
     private var activeHit: Pair<Int, List<FloatArray>>? = null
@@ -178,6 +244,34 @@ class ReaderView(context: Context) : View(context) {
     private val eraserRadiusPx = 12f * density
     private val holdToStraighten = Runnable { straightenLiveStroke() }
 
+    // ------------------------------------------------------------------ text selection state
+    private enum class SelMode { NONE, LONG_PRESS, STYLUS, HANDLE_START, HANDLE_END }
+    private class SelRequest(val page: Int, val ax: Float, val ay: Float, val bx: Float, val by: Float, val words: Boolean, val gen: Int)
+
+    var selection: TextSelection? = null
+        private set
+    private var selMode = SelMode.NONE
+    private var selPointer = -1
+    private var selByStylus = false
+    private var selPage = -1
+    private var selAx = 0f; private var selAy = 0f        // fixed end while dragging (page space)
+    private var selDownX = 0f; private var selDownY = 0f  // screen
+    private var selMoved = false
+    private var selMarks = false                          // text-marker drag: highlight on release
+    private var selGen = 0
+    private var selBusy = false
+    private var selPending: SelRequest? = null
+    private var selFinalPending = false
+    private var anchorWasShown = false
+    private val longPress = Runnable { onLongPress() }
+    private val handleDrawRadius = 9f * density
+    private val handleTouchRadius = 28f * density
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x553D8BFF }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3D8BFF.toInt() }
+    private val textHlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val activeOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val noteBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE4572E.toInt() }
+
     // ================================================================== public API
 
     fun setDocument(d: MuDoc, store: InkStore, startPage: Int, continuousMode: Boolean) {
@@ -248,6 +342,17 @@ class ReaderView(context: Context) : View(context) {
     fun focusHit(page: Int, quads: List<FloatArray>) {
         if (page !in pageRects.indices) return
         activeHit = Pair(page, quads)
+        scrollToQuads(page, quads)
+    }
+
+    /** Scrolls a highlight into view and opens its popup. */
+    fun focusHighlight(h: TextHighlight) {
+        if (h.page !in pageRects.indices) return
+        if (h.quads.isEmpty()) goToPage(h.page) else scrollToQuads(h.page, h.quads)
+        activeHighlightId = h.id
+    }
+
+    private fun scrollToQuads(page: Int, quads: List<FloatArray>) {
         val b = boxes[page]; val r = pageRects[page]; val s = scales[page]
         var minY = Float.MAX_VALUE; var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         for (q in quads) { minY = min(minY, min(q[1], q[3])); minX = min(minX, min(q[0], q[4])); maxX = max(maxX, max(q[2], q[6])) }
@@ -430,6 +535,7 @@ class ReaderView(context: Context) : View(context) {
         updateCurrentContinuous()
         invalidate()
         scheduleDetail()
+        reportAnchor()
     }
 
     // ================================================================== drawing
@@ -489,11 +595,14 @@ class ReaderView(context: Context) : View(context) {
             canvas.save()
             canvas.clipRect(sr)
             canvas.concat(pageMatrix(i, tmpMatrix))
+            drawTextHighlights(canvas, i)
             drawSearchHits(canvas, i)
             drawInk(canvas, i)
+            selection?.takeIf { it.page == i }?.quads?.forEach { q -> canvas.drawPath(quadPath(q), selPaint) }
             canvas.restore()
 
             if (i in bookmarkedPages) drawRibbon(canvas, sr)
+            selection?.takeIf { it.page == i }?.let { drawHandles(canvas, it) }
         }
         for (i in want) if (i !in vis) requestBase(i)
 
@@ -645,16 +754,30 @@ class ReaderView(context: Context) : View(context) {
                 when {
                     isStylus(type) -> {
                         lastStylusTime = SystemClock.uptimeMillis()
-                        if (inkPointer == -1 || inkIsFinger) {
+                        if ((inkPointer == -1 || inkIsFinger) && !(selMode != SelMode.NONE && selByStylus)) {
                             if (inkIsFinger) cancelInk()
+                            if (selMode != SelMode.NONE) endSelectionGesture(cancel = true)
                             // The hand resting on the screen must not scroll the page.
+                            removeCallbacks(longPress)
                             fingers.keys.forEach { ignored += it }
                             fingers.clear(); dragging = false; tapCandidate = false
                             stopMotion()
-                            beginInk(e, idx, finger = false)
+                            val x = e.getX(idx); val y = e.getY(idx)
+                            val handle = handleAt(x, y)
+                            val eraserLike = type == MotionEvent.TOOL_TYPE_ERASER ||
+                                (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+                            when {
+                                handle != 0 -> beginHandleDrag(id, handle, stylus = true)
+                                !eraserLike && (tools.tool == ToolKind.TEXT_MARKER || tools.tool == ToolKind.SELECT) ->
+                                    beginStylusSelect(id, x, y)
+                                else -> {
+                                    if (selection != null) clearSelection()
+                                    beginInk(e, idx, finger = false)
+                                }
+                            }
                         }
                     }
-                    inkPointer != -1 && !inkIsFinger -> { ignored += id } // palm while writing
+                    (inkPointer != -1 && !inkIsFinger) || (selMode != SelMode.NONE && selByStylus) -> { ignored += id } // palm while writing
                     SystemClock.uptimeMillis() - lastStylusTime < 400 && type == MotionEvent.TOOL_TYPE_FINGER -> { ignored += id }
                     inkPointer != -1 && inkIsFinger -> {
                         // Second finger: this was a navigation gesture after all.
@@ -663,17 +786,22 @@ class ReaderView(context: Context) : View(context) {
                         if (firstIdx >= 0) fingerDown(e, firstIdx)
                         fingerDown(e, idx)
                     }
-                    tools.fingerDraws && fingers.isEmpty() && e.actionMasked == MotionEvent.ACTION_DOWN -> beginInk(e, idx, finger = true)
+                    selMode != SelMode.NONE -> { ignored += id } // second finger while adjusting a selection
+                    fingers.isEmpty() && selection != null && handleAt(e.getX(idx), e.getY(idx)) != 0 ->
+                        beginHandleDrag(id, handleAt(e.getX(idx), e.getY(idx)), stylus = false)
+                    tools.fingerDraws && (tools.tool.isInk || tools.tool == ToolKind.ERASER) && fingers.isEmpty() && e.actionMasked == MotionEvent.ACTION_DOWN -> beginInk(e, idx, finger = true)
                     else -> fingerDown(e, idx)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (inkPointer != -1) inkMove(e)
-                if (fingers.isNotEmpty()) fingerMove(e)
+                if (selMode != SelMode.NONE) selectionMove(e)
+                if (fingers.isNotEmpty() && selMode != SelMode.LONG_PRESS) fingerMove(e)
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 val idx = e.actionIndex
                 val id = e.getPointerId(idx)
+                if (id == selPointer) endSelectionGesture(cancel = false)
                 when {
                     id == inkPointer -> inkUp(e, idx)
                     fingers.containsKey(id) -> fingerUp(id)
@@ -686,6 +814,8 @@ class ReaderView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if (selMode != SelMode.NONE) endSelectionGesture(cancel = true)
                 cancelInk()
                 fingers.clear(); ignored.clear()
                 dragging = false; tapCandidate = false
@@ -703,9 +833,11 @@ class ReaderView(context: Context) : View(context) {
         stopMotion()
         baselineValid = false
         velSamples.clear()
+        removeCallbacks(longPress)
         if (fingers.size == 1) {
             tapCandidate = true; dragging = false
             downX = e.getX(idx); downY = e.getY(idx); downTime = SystemClock.uptimeMillis()
+            postDelayed(longPress, LONG_PRESS_MS)
         } else {
             tapCandidate = false
         }
@@ -730,6 +862,7 @@ class ReaderView(context: Context) : View(context) {
         }
         if (!dragging) {
             if (fingers.size >= 2 || hypot(cx - downX, cy - downY) > touchSlop) {
+                removeCallbacks(longPress)
                 dragging = true; tapCandidate = false
                 lastCx = cx; lastCy = cy; lastSpan = span
             } else return
@@ -748,6 +881,7 @@ class ReaderView(context: Context) : View(context) {
     }
 
     private fun fingerUp(id: Int) {
+        removeCallbacks(longPress)
         fingers.remove(id)
         baselineValid = false
         if (fingers.isEmpty()) endFingerGesture()
@@ -885,6 +1019,11 @@ class ReaderView(context: Context) : View(context) {
     }
 
     private fun singleTap(x: Float, y: Float) {
+        // A tap dismisses a selection or popup first; tapping a highlight opens its popup.
+        if (selection != null) { clearSelection(); return }
+        val hit = highlightAt(x, y)
+        if (hit != null) { activateHighlight(hit.id); return }
+        if (activeHighlightId != null) { activateHighlight(null); return }
         val page = pageAt(x, y)
         val d = doc
         if (page >= 0 && d != null) {
@@ -1032,8 +1171,273 @@ class ReaderView(context: Context) : View(context) {
         invalidate()
     }
 
+    // ================================================================== text selection
+
+    private fun highlightAt(x: Float, y: Float): TextHighlight? {
+        val page = pageAt(x, y)
+        if (page < 0) return null
+        val px = toPageX(page, x); val py = toPageY(page, y)
+        val pad = 2f
+        return textHighlights[page]?.lastOrNull { h ->
+            h.quads.any { q ->
+                px >= min(q[0], q[4]) - pad && px <= max(q[2], q[6]) + pad &&
+                    py >= min(q[1], q[3]) - pad && py <= max(q[5], q[7]) + pad
+            }
+        }
+    }
+
+    private fun activateHighlight(id: String?) {
+        activeHighlightId = id
+        listener?.onHighlightTapped(id)
+    }
+
+    fun clearSelection() {
+        selGen++
+        selPending = null
+        selFinalPending = false
+        if (selMode != SelMode.NONE) { selMode = SelMode.NONE; selPointer = -1 }
+        if (selection != null) {
+            selection = null
+            invalidate()
+            listener?.onSelectionChanged(null, true)
+        }
+        reportAnchor()
+    }
+
+    private fun onLongPress() {
+        if (fingers.size != 1 || dragging || selMode != SelMode.NONE) return
+        val d = doc ?: return
+        val sc = scope ?: return
+        val x = downX; val y = downY
+        val page = pageAt(x, y)
+        if (page < 0) return
+        val fingerId = fingers.keys.first()
+        val px = toPageX(page, x); val py = toPageY(page, y)
+        tapCandidate = false
+        activateHighlight(null)
+        val gen = ++selGen
+        sc.launch {
+            val w = d.wordAt(page, px, py) ?: return@launch
+            if (gen != selGen) return@launch
+            selection = w
+            selPage = page
+            selAx = w.ax; selAy = w.ay
+            selMarks = false
+            selByStylus = false
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (fingers.containsKey(fingerId) && !dragging) {
+                // Keep holding and drag to extend the selection word by word.
+                selMode = SelMode.LONG_PRESS
+                selPointer = fingerId
+                listener?.onSelectionChanged(w, false)
+            } else {
+                listener?.onSelectionChanged(w, true)
+            }
+            invalidate()
+            reportAnchor()
+        }
+    }
+
+    private fun beginStylusSelect(pointerId: Int, x: Float, y: Float) {
+        val page = pageAt(x, y, slack = 16 * density)
+        if (page < 0) return
+        if (selection != null) clearSelection()
+        selMode = SelMode.STYLUS
+        selPointer = pointerId
+        selByStylus = true
+        selPage = page
+        selAx = toPageX(page, x); selAy = toPageY(page, y)
+        selDownX = x; selDownY = y
+        selMoved = false
+        selMarks = tools.tool == ToolKind.TEXT_MARKER
+        selGen++
+    }
+
+    private fun beginHandleDrag(pointerId: Int, handle: Int, stylus: Boolean) {
+        val s = selection ?: return
+        selMode = if (handle == 1) SelMode.HANDLE_START else SelMode.HANDLE_END
+        selPointer = pointerId
+        selByStylus = stylus
+        selPage = s.page
+        selMoved = true
+        selMarks = false
+        // The other end stays put.
+        if (handle == 1) { selAx = s.bx; selAy = s.by } else { selAx = s.ax; selAy = s.ay }
+        listener?.onSelectionChanged(s, false)
+        reportAnchor()
+    }
+
+    private fun selectionMove(e: MotionEvent) {
+        val idx = e.findPointerIndex(selPointer)
+        if (idx < 0 || selPage !in pageRects.indices) return
+        val x = e.getX(idx); val y = e.getY(idx)
+        if (selByStylus) lastStylusTime = SystemClock.uptimeMillis()
+        when (selMode) {
+            SelMode.STYLUS -> {
+                if (!selMoved && hypot(x - selDownX, y - selDownY) < 6 * density) return
+                selMoved = true
+                requestSelection(selPage, selAx, selAy, toPageX(selPage, x), toPageY(selPage, y), words = false)
+            }
+            SelMode.LONG_PRESS ->
+                requestSelection(selPage, selAx, selAy, toPageX(selPage, x), toPageY(selPage, y), words = true)
+            SelMode.HANDLE_START, SelMode.HANDLE_END -> {
+                // Aim just above the finger so the text being selected stays visible.
+                val ty = y - handleDrawRadius * 2.2f
+                val px = toPageX(selPage, x); val py = toPageY(selPage, ty)
+                if (selMode == SelMode.HANDLE_START) requestSelection(selPage, px, py, selAx, selAy, words = false)
+                else requestSelection(selPage, selAx, selAy, px, py, words = false)
+            }
+            SelMode.NONE -> {}
+        }
+    }
+
+    private fun endSelectionGesture(cancel: Boolean) {
+        val mode = selMode
+        selMode = SelMode.NONE
+        selPointer = -1
+        if (cancel) { clearSelection(); return }
+        if (mode == SelMode.STYLUS && !selMoved) {
+            // A pen tap with a text tool: open a highlight, or dismiss.
+            val hit = highlightAt(selDownX, selDownY)
+            activateHighlight(hit?.id)
+            return
+        }
+        selFinalPending = true
+        if (!selBusy && selPending == null) finalizeSelection()
+    }
+
+    private fun requestSelection(page: Int, ax: Float, ay: Float, bx: Float, by: Float, words: Boolean) {
+        selPending = SelRequest(page, ax, ay, bx, by, words, selGen)
+        pumpSelection()
+    }
+
+    /** Runs at most one selection query at a time; the latest pending request wins. */
+    private fun pumpSelection() {
+        if (selBusy) return
+        val req = selPending ?: return
+        val d = doc ?: return
+        val sc = scope ?: return
+        selPending = null
+        selBusy = true
+        sc.launch {
+            val s = d.selectRange(req.page, req.ax, req.ay, req.bx, req.by, req.words)
+            selBusy = false
+            if (req.gen == selGen) {
+                if (s != null) selection = s
+                invalidate()
+                listener?.onSelectionChanged(selection, false)
+                reportAnchor()
+            }
+            if (selPending != null) pumpSelection()
+            else if (selFinalPending) finalizeSelection()
+        }
+    }
+
+    private fun finalizeSelection() {
+        selFinalPending = false
+        val s = selection
+        if (s == null || s.text.isBlank()) {
+            selection = null
+            invalidate()
+            listener?.onSelectionChanged(null, true)
+            reportAnchor()
+            return
+        }
+        if (selMarks) {
+            selection = null
+            invalidate()
+            listener?.onTextMarked(s)
+            listener?.onSelectionChanged(null, true)
+        } else {
+            listener?.onSelectionChanged(s, true)
+        }
+        reportAnchor()
+    }
+
+    /** 1 = start handle, 2 = end handle, 0 = none. */
+    private fun handleAt(x: Float, y: Float): Int {
+        val s = selection ?: return 0
+        val (sx, sy, ex, ey) = handlePoints(s) ?: return 0
+        val ds = hypot(x - sx, y - (sy + handleDrawRadius))
+        val de = hypot(x - ex, y - (ey + handleDrawRadius))
+        return when {
+            ds <= handleTouchRadius && ds <= de -> 1
+            de <= handleTouchRadius -> 2
+            else -> 0
+        }
+    }
+
+    /** Screen positions of the selection's start (bottom-left) and end (bottom-right) corners. */
+    private fun handlePoints(s: TextSelection): FloatArray? {
+        if (s.page !in pageRects.indices || s.quads.isEmpty()) return null
+        val f = s.quads.first(); val l = s.quads.last()
+        val pts = floatArrayOf(f[4], f[5], l[6], l[7])
+        pageMatrix(s.page, tmpMatrix).mapPoints(pts)
+        return pts
+    }
+
+    private fun drawHandles(canvas: Canvas, s: TextSelection) {
+        val p = handlePoints(s) ?: return
+        val r = handleDrawRadius
+        canvas.drawRect(p[0] - 1.5f * density, p[1] - 2 * r, p[0] + 0.5f * density, p[1], handlePaint)
+        canvas.drawCircle(p[0], p[1] + r, r, handlePaint)
+        canvas.drawRect(p[2] - 0.5f * density, p[3] - 2 * r, p[2] + 1.5f * density, p[3], handlePaint)
+        canvas.drawCircle(p[2], p[3] + r, r, handlePaint)
+    }
+
+    private fun drawTextHighlights(canvas: Canvas, page: Int) {
+        val list = textHighlights[page] ?: return
+        if (list.isEmpty()) return
+        val unit = 1f / (scales[page] * zoom)  // one screen pixel in page units
+        textHlPaint.blendMode = if (darkPages) BlendMode.SCREEN else BlendMode.MULTIPLY
+        for (h in list) {
+            textHlPaint.color = displayColor(h.color)
+            textHlPaint.alpha = 140
+            for (q in h.quads) canvas.drawPath(quadPath(q), textHlPaint)
+            if (h.hasNote) {
+                val q = h.quads.lastOrNull() ?: continue
+                val r = 4.5f * density * unit
+                canvas.drawCircle(q[2] + r * 0.6f, q[3], r, noteBadgePaint)
+            }
+            if (h.id == activeHighlightId) {
+                activeOutlinePaint.strokeWidth = 1.5f * density * unit
+                activeOutlinePaint.color = if (darkPages) 0xFFA9C7EE.toInt() else 0xFF1F3A5F.toInt()
+                for (q in h.quads) canvas.drawPath(quadPath(q), activeOutlinePaint)
+            }
+        }
+    }
+
+    /** Keeps the selection toolbar / highlight popup glued to its text while the page moves. */
+    private fun reportAnchor() {
+        val l = listener ?: return
+        val quadsAndPage: Pair<Int, List<FloatArray>>? = when {
+            selection != null -> selection?.let { Pair(it.page, it.quads) }
+            activeHighlightId != null -> textHighlights.values.asSequence().flatten()
+                .firstOrNull { it.id == activeHighlightId }?.let { Pair(it.page, it.quads) }
+            else -> null
+        }
+        val rect = quadsAndPage?.takeIf { it.first in pageRects.indices && it.second.isNotEmpty() }?.let { (page, quads) ->
+            val m = pageMatrix(page, Matrix())
+            val r = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+            val pts = FloatArray(8)
+            for (q in quads) {
+                System.arraycopy(q, 0, pts, 0, 8)
+                m.mapPoints(pts)
+                for (k in 0 until 4) {
+                    r.left = min(r.left, pts[k * 2]); r.right = max(r.right, pts[k * 2])
+                    r.top = min(r.top, pts[k * 2 + 1]); r.bottom = max(r.bottom, pts[k * 2 + 1])
+                }
+            }
+            r.takeIf { it.bottom > 0 && it.top < height && it.right > 0 && it.left < width }
+        }
+        if (rect == null && !anchorWasShown) return
+        anchorWasShown = rect != null
+        l.onOverlayAnchor(rect)
+    }
+
     companion object {
         private const val HOLD_MS = 550L
+        private const val LONG_PRESS_MS = 420L
     }
 }
 

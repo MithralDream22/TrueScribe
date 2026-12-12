@@ -1,20 +1,36 @@
 package app.margin.reader.data
 
 import android.content.Context
+import app.margin.reader.reader.Preset
 import app.margin.reader.reader.ToolConfig
 
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("margin", Context.MODE_PRIVATE)
+
+    private fun encode(list: List<Preset>) = list.joinToString("|") { "${it.color},${it.width}" }
+
+    private fun decode(str: String?, fallback: List<Preset>): List<Preset> {
+        if (str.isNullOrBlank()) return fallback
+        return try {
+            val parsed = str.split("|").map { part ->
+                val (c, w) = part.split(",")
+                Preset(c.toInt(), w.toFloat())
+            }
+            if (parsed.size == fallback.size) parsed else fallback
+        } catch (e: Exception) { fallback }
+    }
 
     fun loadTools(c: Context): ToolConfig {
         val p = sp(c)
         val d = ToolConfig()
         return ToolConfig(
             tool = ToolKind.of(p.getInt("tool", d.tool.code)),
-            penColor = p.getInt("penColor", d.penColor),
-            penWidth = p.getFloat("penWidth", d.penWidth),
-            hlColor = p.getInt("hlColor", d.hlColor),
-            hlWidth = p.getFloat("hlWidth", d.hlWidth),
+            penPresets = decode(p.getString("penPresets", null), ToolConfig.DEFAULT_PEN),
+            penIndex = p.getInt("penIndex", 0).coerceIn(0, 2),
+            hlPresets = decode(p.getString("hlPresets", null), ToolConfig.DEFAULT_HL),
+            hlIndex = p.getInt("hlIndex", 0).coerceIn(0, 2),
+            textPresets = decode(p.getString("textPresets", null), ToolConfig.DEFAULT_TEXT),
+            textIndex = p.getInt("textIndex", 0).coerceIn(0, 2),
             penStraight = p.getBoolean("penStraight", d.penStraight),
             hlStraight = p.getBoolean("hlStraight", d.hlStraight),
             snap90 = p.getBoolean("snap90", d.snap90),
@@ -25,8 +41,9 @@ object Prefs {
     fun saveTools(c: Context, t: ToolConfig) {
         sp(c).edit()
             .putInt("tool", t.tool.code)
-            .putInt("penColor", t.penColor).putFloat("penWidth", t.penWidth)
-            .putInt("hlColor", t.hlColor).putFloat("hlWidth", t.hlWidth)
+            .putString("penPresets", encode(t.penPresets)).putInt("penIndex", t.penIndex)
+            .putString("hlPresets", encode(t.hlPresets)).putInt("hlIndex", t.hlIndex)
+            .putString("textPresets", encode(t.textPresets)).putInt("textIndex", t.textIndex)
             .putBoolean("penStraight", t.penStraight).putBoolean("hlStraight", t.hlStraight)
             .putBoolean("snap90", t.snap90).putBoolean("fingerDraws", t.fingerDraws)
             .apply()

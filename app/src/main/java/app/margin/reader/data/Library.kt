@@ -108,6 +108,7 @@ object Library {
     fun bookFile(e: BookEntry) = File(root, "books/${e.id}.${if (e.format == BookFormat.PDF) "pdf" else "epub"}")
     fun thumbFile(id: String) = File(root, "thumbs/$id.png")
     private fun metaFile(id: String) = File(root, "meta/$id.json")
+    fun notesFile(id: String) = File(root, "meta/$id.notes.json")
     private val indexFile get() = File(root, "library.json")
 
     /** Ink file; EPUBs get one per font size because pages re-flow. */
@@ -176,7 +177,7 @@ object Library {
         val e = get(id) ?: return
         mutate { list -> list.filterNot { it.id == id } }
         withContext(Dispatchers.IO) {
-            bookFile(e).delete(); thumbFile(id).delete(); metaFile(id).delete()
+            bookFile(e).delete(); thumbFile(id).delete(); metaFile(id).delete(); notesFile(id).delete()
             File(root, "ink").listFiles()?.filter { it.name.startsWith(id) }?.forEach { it.delete() }
         }
     }

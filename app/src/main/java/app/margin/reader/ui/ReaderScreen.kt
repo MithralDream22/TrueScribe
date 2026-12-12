@@ -5,6 +5,30 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Comment
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import app.margin.reader.data.TextHighlight
+import app.margin.reader.reader.Preset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -75,7 +99,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -95,19 +118,22 @@ import app.margin.reader.data.Export
 import app.margin.reader.data.Prefs
 import app.margin.reader.data.ToolKind
 import app.margin.reader.reader.ReaderController
-import app.margin.reader.reader.ToolConfig
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val PenColors = listOf(0xFF1B1B1F, 0xFF1F4FA8, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFE65100).map { it.toInt() }
-private val HighlighterColors = listOf(0xFFFFD54F, 0xFF9CE37D, 0xFFFF8FB1, 0xFF7FC8F8, 0xFFFFB74D, 0xFFC5A3FF).map { it.toInt() }
+private val PenColors = listOf(0xFF1B1B1F, 0xFF1F4FA8, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFE65100, 0xFF00838F, 0xFF757575).map { it.toInt() }
+private val MarkerColors = listOf(0xFFFFD54F, 0xFF9CE37D, 0xFFFF8FB1, 0xFF7FC8F8, 0xFFFFB74D, 0xFFC5A3FF, 0xFF80CBC4, 0xFFB0BEC5).map { it.toInt() }
 
 @Composable
-fun ReaderScreen(entry: BookEntry, onClose: () -> Unit) {
+fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val ctrl = remember(entry.id) { ReaderController(context, entry) }
+    val ctrl = remember(entry.id) { ReaderController(context, entry).also { it.pendingFocusId = focusHighlightId } }
+    // A deep link into an already open document.
+    LaunchedEffect(focusHighlightId) {
+        if (focusHighlightId != null && !ctrl.loading) ctrl.focusHighlight(focusHighlightId)
+    }
 
     LaunchedEffect(ctrl) { ctrl.open() }
     DisposableEffect(ctrl) {
@@ -137,6 +163,8 @@ fun ReaderScreen(entry: BookEntry, onClose: () -> Unit) {
     BackHandler {
         when {
             ctrl.panelOpen -> ctrl.panelOpen = false
+            ctrl.selection != null -> ctrl.clearSelection()
+            ctrl.activeHighlightId != null -> ctrl.dismissPopup()
             ctrl.searchResults.isNotEmpty() -> ctrl.clearSearch()
             else -> onClose()
         }
@@ -218,6 +246,22 @@ fun ReaderScreen(entry: BookEntry, onClose: () -> Unit) {
         ) {
             SidePanel(ctrl, compact = !wide, modifier = Modifier.width(if (wide) 380.dp else minOf(maxWidth * 0.9f, 420.dp)))
         }
+
+        // ---------------- text selection toolbar / highlight popup
+        val anchor = ctrl.overlayAnchor
+        if (anchor != null && !ctrl.panelOpen && ctrl.noteEditorFor == null) {
+            if (ctrl.selection != null && ctrl.selectionFinal) {
+                SelectionToolbar(ctrl, anchor)
+            } else if (ctrl.selection == null && ctrl.activeHighlightId != null) {
+                HighlightPopup(ctrl, anchor) { removed ->
+                    scope.launch {
+                        val r = snackbar.showSnackbar("Highlight deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                        if (r == SnackbarResult.ActionPerformed) ctrl.restoreHighlight(removed)
+                    }
+                }
+            }
+        }
+        ctrl.noteEditorFor?.let { NoteEditor(ctrl, it) }
 
         if (ctrl.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
         ctrl.error?.let { msg ->
@@ -320,58 +364,109 @@ private fun CheckItem(label: String, checked: Boolean, onClick: () -> Unit) {
 
 // ====================================================================== tool palette
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolPalette(ctrl: ReaderController, modifier: Modifier) {
     val t = ctrl.tools
-    var settingsFor by remember { mutableStateOf<ToolKind?>(null) }
-    fun select(k: ToolKind) {
-        if (t.tool == k) settingsFor = k else ctrl.updateTools(t.copy(tool = k))
+    /** Which popover is open: a preset editor (kind + index) or a tool info card. */
+    var editing by remember { mutableStateOf<Pair<ToolKind, Int>?>(null) }
+    var info by remember { mutableStateOf<ToolKind?>(null) }
+
+    fun tapTool(k: ToolKind) {
+        if (t.tool != k) { ctrl.updateTools(t.copy(tool = k)); return }
+        // Tapping the active tool again opens its settings.
+        if (t.presets(k) != null) editing = Pair(k, t.presetIndex(k)) else info = k
     }
+
     Surface(
-        modifier,
+        modifier.padding(horizontal = 8.dp),
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
         shadowElevation = 6.dp,
     ) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolButton(ToolIcons.Pen, "Pen", t.tool == ToolKind.PEN, Color(t.penColor)) { tapTool(ToolKind.PEN) }
+            ToolButton(ToolIcons.Highlighter, "Highlighter", t.tool == ToolKind.HIGHLIGHTER, Color(t.hlColor)) { tapTool(ToolKind.HIGHLIGHTER) }
+            ToolButton(ToolIcons.TextMarker, "Text marker", t.tool == ToolKind.TEXT_MARKER, Color(t.textColor)) { tapTool(ToolKind.TEXT_MARKER) }
             Box {
-                ToolButton(ToolIcons.Pen, "Pen", t.tool == ToolKind.PEN, Color(t.penColor)) { select(ToolKind.PEN) }
-                DropdownMenu(settingsFor == ToolKind.PEN, onDismissRequest = { settingsFor = null }) {
-                    ToolSettings(ctrl, ToolKind.PEN)
+                ToolButton(ToolIcons.Select, "Select text", t.tool == ToolKind.SELECT, null) { tapTool(ToolKind.SELECT) }
+                DropdownMenu(info == ToolKind.SELECT, onDismissRequest = { info = null }) {
+                    InfoCard(
+                        "Select text",
+                        "Drag the pen across text to select it, then copy, search, highlight or add a note. " +
+                            "With your finger, long-press a word and drag. Pull the blue handles to adjust.",
+                    )
                 }
             }
             Box {
-                ToolButton(ToolIcons.Highlighter, "Highlighter", t.tool == ToolKind.HIGHLIGHTER, Color(t.hlColor)) { select(ToolKind.HIGHLIGHTER) }
-                DropdownMenu(settingsFor == ToolKind.HIGHLIGHTER, onDismissRequest = { settingsFor = null }) {
-                    ToolSettings(ctrl, ToolKind.HIGHLIGHTER)
+                ToolButton(ToolIcons.Eraser, "Eraser", t.tool == ToolKind.ERASER, null) { tapTool(ToolKind.ERASER) }
+                DropdownMenu(info == ToolKind.ERASER, onDismissRequest = { info = null }) {
+                    EraserSettings(ctrl) { info = null }
                 }
             }
-            Box {
-                ToolButton(ToolIcons.Eraser, "Eraser", t.tool == ToolKind.ERASER, null) { select(ToolKind.ERASER) }
-                DropdownMenu(settingsFor == ToolKind.ERASER, onDismissRequest = { settingsFor = null }) {
-                    EraserSettings(ctrl) { settingsFor = null }
+
+            val kind = t.tool
+            val presets = t.presets(kind)
+            if (presets != null) {
+                VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        presets.forEachIndexed { i, p ->
+                            PresetDot(
+                                preset = p, kind = kind, selected = i == t.presetIndex(kind),
+                                onClick = {
+                                    if (i == t.presetIndex(kind)) editing = Pair(kind, i)
+                                    else ctrl.updateTools(t.selectPreset(kind, i))
+                                },
+                                onLongClick = { ctrl.updateTools(t.selectPreset(kind, i)); editing = Pair(kind, i) },
+                            )
+                        }
+                    }
+                    DropdownMenu(editing != null, onDismissRequest = { editing = null }) {
+                        editing?.let { (k, i) -> PresetEditor(ctrl, k, i) }
+                    }
+                }
+            }
+            if (kind == ToolKind.PEN || kind == ToolKind.HIGHLIGHTER) {
+                val straightOn = if (kind == ToolKind.PEN) t.penStraight else t.hlStraight
+                ToolButton(
+                    ToolIcons.StraightLine,
+                    if (straightOn) "Straight lines on" else "Straight lines off",
+                    selected = straightOn, accent = null,
+                ) {
+                    ctrl.updateTools(if (kind == ToolKind.PEN) t.copy(penStraight = !t.penStraight) else t.copy(hlStraight = !t.hlStraight))
                 }
             }
             VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-            val straightOn = when (t.tool) {
-                ToolKind.PEN -> t.penStraight
-                ToolKind.HIGHLIGHTER -> t.hlStraight
-                ToolKind.ERASER -> false
-            }
-            ToolButton(
-                ToolIcons.StraightLine,
-                if (straightOn) "Straight lines on" else "Straight lines off",
-                selected = straightOn, accent = null, enabled = t.tool != ToolKind.ERASER,
-            ) {
-                when (t.tool) {
-                    ToolKind.PEN -> ctrl.updateTools(t.copy(penStraight = !t.penStraight))
-                    ToolKind.HIGHLIGHTER -> ctrl.updateTools(t.copy(hlStraight = !t.hlStraight))
-                    ToolKind.ERASER -> {}
-                }
-            }
             IconButton(onClick = { ctrl.undo() }, enabled = ctrl.canUndo) { Icon(Icons.Filled.Undo, "Undo") }
             IconButton(onClick = { ctrl.redo() }, enabled = ctrl.canRedo) { Icon(Icons.Filled.Redo, "Redo") }
         }
+    }
+}
+
+/** One of a tool's three presets: a colour dot sized by thickness. Tap to use, tap again (or hold) to edit. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PresetDot(preset: Preset, kind: ToolKind, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val inner = when (kind) {
+        ToolKind.PEN -> (8f + preset.width * 3f).coerceIn(8f, 24f)
+        ToolKind.HIGHLIGHTER -> (8f + preset.width * 0.7f).coerceIn(10f, 24f)
+        else -> 20f
+    }
+    Box(
+        Modifier.padding(horizontal = 2.dp).size(40.dp)
+            .border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(inner.dp)
+                .background(Color(preset.color), if (kind == ToolKind.PEN) CircleShape else RoundedCornerShape(3.dp))
+                .border(1.dp, Color(0x33000000), if (kind == ToolKind.PEN) CircleShape else RoundedCornerShape(3.dp)),
+        )
     }
 }
 
@@ -391,7 +486,6 @@ private fun ToolButton(
     ) {
         Icon(icon, label, tint = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-            accent != null && selected -> accent.copy(alpha = 1f).let { if (it.luminanceIsLow()) MaterialTheme.colorScheme.onPrimaryContainer else it }
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         })
@@ -401,47 +495,75 @@ private fun ToolButton(
     }
 }
 
-private fun Color.luminanceIsLow(): Boolean = (0.299f * red + 0.587f * green + 0.114f * blue) < 0.25f
+@Composable
+private fun PresetEditor(ctrl: ReaderController, kind: ToolKind, index: Int) {
+    val t = ctrl.tools
+    val preset = t.presets(kind)?.getOrNull(index) ?: return
+    val name = when (kind) {
+        ToolKind.PEN -> "Pen"
+        ToolKind.HIGHLIGHTER -> "Highlighter"
+        else -> "Text marker"
+    }
+    val palette = if (kind == ToolKind.PEN) PenColors else MarkerColors
+    fun edit(p: Preset) = ctrl.updateTools(t.editPreset(kind, index, p))
+    Column(Modifier.width(312.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("$name · preset ${index + 1}", style = MaterialTheme.typography.titleSmall)
+        Text("Presets are shared by all your documents.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        ColorRow(palette, preset.color) { edit(preset.copy(color = it)) }
+        if (kind != ToolKind.TEXT_MARKER) {
+            Spacer(Modifier.height(12.dp))
+            Text("Thickness  ${"%.1f".format(preset.width)} pt", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = preset.width,
+                onValueChange = { edit(preset.copy(width = it)) },
+                valueRange = if (kind == ToolKind.PEN) 0.5f..6f else 4f..24f,
+            )
+            val straight = if (kind == ToolKind.PEN) t.penStraight else t.hlStraight
+            SwitchRow(
+                "Straight lines",
+                if (kind == ToolKind.PEN) "Every pen stroke becomes a ruler-straight line" else "Every highlight becomes a straight bar",
+                straight,
+            ) { ctrl.updateTools(if (kind == ToolKind.PEN) t.copy(penStraight = it) else t.copy(hlStraight = it)) }
+            SwitchRow("Snap to 90°", "Straight lines lock to exactly horizontal or vertical", t.snap90) {
+                ctrl.updateTools(t.copy(snap90 = it))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("Tip: pause for a moment at the end of any stroke to straighten it.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Drag the pen across text to mark it. Tap a mark to change its colour or attach a note — notes collect in the Notes tab. " +
+                    "Works on text PDFs, OCR-processed scans and ebooks.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
 
 @Composable
-private fun ToolSettings(ctrl: ReaderController, kind: ToolKind) {
-    val t = ctrl.tools
-    val isPen = kind == ToolKind.PEN
+private fun ColorRow(colors: List<Int>, selected: Int, size: Int = 30, onPick: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        colors.forEach { c ->
+            val isSel = (c and 0xFFFFFF) == (selected and 0xFFFFFF)
+            Box(
+                Modifier.size(size.dp)
+                    .background(Color(c), CircleShape)
+                    .border(if (isSel) 3.dp else 1.dp, if (isSel) MaterialTheme.colorScheme.primary else Color(0x33000000), CircleShape)
+                    .clickable { onPick(c) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, body: String) {
     Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(if (isPen) "Pen" else "Highlighter", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            (if (isPen) PenColors else HighlighterColors).forEach { c ->
-                val selected = c == (if (isPen) t.penColor else t.hlColor)
-                Box(
-                    Modifier.size(32.dp)
-                        .background(Color(c), CircleShape)
-                        .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Color(0x33000000), CircleShape)
-                        .clickable { ctrl.updateTools(if (isPen) t.copy(penColor = c) else t.copy(hlColor = c)) },
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        val width = if (isPen) t.penWidth else t.hlWidth
-        Text("Thickness  ${"%.1f".format(width)} pt", style = MaterialTheme.typography.bodySmall)
-        Slider(
-            value = width,
-            onValueChange = { ctrl.updateTools(if (isPen) t.copy(penWidth = it) else t.copy(hlWidth = it)) },
-            valueRange = if (isPen) 0.5f..6f else 4f..24f,
-        )
-        SwitchRow(
-            "Straight lines",
-            if (isPen) "Every pen stroke becomes a ruler-straight line" else "Every highlight becomes a straight bar",
-            if (isPen) t.penStraight else t.hlStraight,
-        ) { ctrl.updateTools(if (isPen) t.copy(penStraight = it) else t.copy(hlStraight = it)) }
-        SwitchRow("Snap to 90°", "Straight lines lock to exactly horizontal or vertical", t.snap90) {
-            ctrl.updateTools(t.copy(snap90 = it))
-        }
+        Text(title, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
-        Text(
-            "Tip: pause for a moment at the end of any stroke to straighten it.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -451,12 +573,119 @@ private fun EraserSettings(ctrl: ReaderController, dismiss: () -> Unit) {
         Text("Stroke eraser", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Removes whole strokes. You can also erase without switching tools: hold the pen's side button, or use the eraser end of the stylus.",
+            "Removes whole pen and highlighter strokes (text marks are removed from their own menu). You can also erase without switching tools: hold the pen's side button, or use the eraser end of the stylus.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { ctrl.clearPage(); dismiss() }, enabled = ctrl.hasInkOnPage()) { Text("Clear this page") }
     }
+}
+
+// ====================================================================== text selection & highlight popups
+
+/** Places a popup above (or, if there is no room, below) the selected text. */
+private class AnchorPosition(private val anchor: IntRect, private val gap: Int, private val topInset: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val margin = gap
+        val x = (anchor.center.x - popupContentSize.width / 2)
+            .coerceIn(margin, maxOf(margin, windowSize.width - popupContentSize.width - margin))
+        val above = anchor.top - gap - popupContentSize.height
+        val below = anchor.bottom + gap * 3  // leave room for the selection handles
+        val y = if (above >= topInset) above else minOf(below, windowSize.height - popupContentSize.height - margin)
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun AnchoredPopup(anchor: IntRect, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val gap = with(density) { 10.dp.roundToPx() }
+    val top = with(density) { 96.dp.roundToPx() }
+    Popup(
+        popupPositionProvider = remember(anchor) { AnchorPosition(anchor, gap, top) },
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = false, clippingEnabled = true),
+    ) {
+        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp, tonalElevation = 2.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh) { content() }
+    }
+}
+
+@Composable
+private fun SelectionToolbar(ctrl: ReaderController, anchor: IntRect) {
+    val sel = ctrl.selection ?: return
+    AnchoredPopup(anchor) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            ctrl.tools.textPresets.forEach { p ->
+                Box(
+                    Modifier.padding(4.dp).size(28.dp).background(Color(p.color), CircleShape)
+                        .border(1.dp, Color(0x33000000), CircleShape)
+                        .clickable { ctrl.createHighlight(sel, p.color, openNote = false) },
+                )
+            }
+            VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
+            IconButton(onClick = { ctrl.createHighlight(sel, ctrl.tools.textColor, openNote = true) }) { Icon(Icons.Filled.Comment, "Highlight and add note") }
+            IconButton(onClick = { ctrl.copyText(sel.text); ctrl.clearSelection() }) { Icon(Icons.Filled.ContentCopy, "Copy") }
+            IconButton(onClick = { ctrl.searchFor(sel.text) }) { Icon(Icons.Filled.Search, "Search for this text") }
+            IconButton(onClick = { ctrl.clearSelection() }) { Icon(Icons.Filled.Close, "Cancel selection") }
+        }
+    }
+}
+
+@Composable
+private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (TextHighlight) -> Unit) {
+    val h = ctrl.activeHighlight ?: return
+    AnchoredPopup(anchor) {
+        Column(Modifier.widthIn(max = 340.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
+            val colors = (ctrl.tools.textPresets.map { it.color } + MarkerColors).distinctBy { it and 0xFFFFFF }.take(8)
+            ColorRow(colors, h.color, size = 28) { ctrl.setHighlightColor(h.id, it) }
+            if (h.hasNote) {
+                Text(
+                    h.note, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clickable { ctrl.noteEditorFor = h.id }.padding(vertical = 4.dp),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { ctrl.noteEditorFor = h.id }) {
+                    Icon(Icons.Filled.Comment, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (h.hasNote) "Edit note" else "Add note")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Icons.Filled.ContentCopy, "Copy text") }
+                IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Icons.Filled.Delete, "Delete highlight") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteEditor(ctrl: ReaderController, id: String) {
+    val h = ctrl.highlights.firstOrNull { it.id == id }
+    if (h == null) { ctrl.noteEditorFor = null; return }
+    var text by remember(id) { mutableStateOf(h.note) }
+    AlertDialog(
+        onDismissRequest = { ctrl.noteEditorFor = null },
+        title = { Text(if (h.hasNote) "Edit note" else "Add note") },
+        text = {
+            Column {
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
+                    Text(
+                        h.text, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic,
+                        maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    placeholder = { Text("Write a note…") }, minLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { ctrl.setHighlightNote(id, text); ctrl.noteEditorFor = null }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { ctrl.noteEditorFor = null }) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -524,11 +753,4 @@ private fun SearchNavigator(ctrl: ReaderController, modifier: Modifier) {
             IconButton(onClick = { ctrl.clearSearch() }) { Icon(Icons.Filled.Close, "Close search") }
         }
     }
-}
-
-@Suppress("unused")
-private fun ToolConfig.colorFor(kind: ToolKind) = when (kind) {
-    ToolKind.PEN -> penColor
-    ToolKind.HIGHLIGHTER -> hlColor
-    ToolKind.ERASER -> Color.Gray.toArgb()
 }
