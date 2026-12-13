@@ -30,6 +30,7 @@ import app.margin.reader.data.Library
 import app.margin.reader.data.Prefs
 import app.margin.reader.pdf.MuDoc
 import app.margin.reader.pdf.OutlineNode
+import app.margin.reader.pdf.PageBox
 import app.margin.reader.pdf.ReflowLayout
 import app.margin.reader.pdf.SearchHit
 import kotlinx.coroutines.CoroutineScope
@@ -73,8 +74,6 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     var panelTab by mutableStateOf(PanelTab.CONTENTS)
 
     var tools by mutableStateOf(Prefs.loadTools(context))
-        private set
-    var darkPages by mutableStateOf(Prefs.darkPages(context))
         private set
     var canUndo by mutableStateOf(false)
         private set
@@ -127,7 +126,6 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     init {
         view.tools = tools
-        view.darkPages = darkPages
     }
 
     // ================================================================== lifecycle
@@ -149,7 +147,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
             start = start.coerceIn(0, maxOf(0, d.pageCount - 1))
             pageCount = d.pageCount
             page = start
-            view.setDocument(d, store, start, m.continuous)
+            view.setDocument(d, store, start, m.continuous, croppedBoxes(d.boxes))
             view.bookmarkedPages = bookmarkedPages
             annotatedPages = store.annotatedPages()
             refreshUndo()
@@ -167,7 +165,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
             flatOutline = flatten(outline)
             if (isEpub) refreshBookmarkPages()
             // Real page sizes, measured in the background so the first page shows immediately.
-            if (!d.reflowable) d.measureAllPages { boxes -> view.updateBoxes(boxes) }
+            if (!d.reflowable) d.measureAllPages { boxes -> view.updateBoxes(croppedBoxes(boxes)) }
         } catch (e: Throwable) {
             error = e.message ?: "This document could not be opened"
             loading = false
@@ -280,10 +278,8 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun undo() { view.undo() }
     fun redo() { view.redo() }
 
-    fun toggleDarkPages() {
-        darkPages = !darkPages
-        view.darkPages = darkPages
-        Prefs.setDarkPages(context, darkPages)
+    fun setPageTint(t: PageTint?) {
+        if (view.pageTint != t) view.pageTint = t
     }
 
     fun setContinuous(value: Boolean) {
@@ -595,11 +591,79 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         return b.w / b.h
     }
 
+    // ================================================================== page cropping
+
+    var cropOpen by mutableStateOf(false)
+    val canCrop: Boolean get() = !isEpub && doc != null
+
+    /** Page boxes as the reader shows them: each page shrunk by its crop. */
+    private fun croppedBoxes(raw: Array<PageBox>, crops: Map<Int, FloatArray> = meta.crops): Array<PageBox> {
+        if (isEpub || crops.isEmpty()) return raw
+        return Array(raw.size) { i ->
+            val b = raw[i]
+            val m = crops[i]
+            if (m == null) b
+            else PageBox(b.x0 + m[0] * b.w, b.y0 + m[1] * b.h, (b.w * (1f - m[0] - m[2])).coerceAtLeast(1f), (b.h * (1f - m[1] - m[3])).coerceAtLeast(1f))
+        }
+    }
+
+    /** Replaces all crops at once (the crop editor's Apply) and returns the previous set for Undo. */
+    fun applyCrops(newCrops: Map<Int, FloatArray>): Map<Int, FloatArray> {
+        val d = doc ?: return emptyMap()
+        val previous = meta.crops
+        meta = meta.copy(crops = newCrops.filterValues { m -> m.any { it > 0.0005f } })
+        view.updateBoxes(croppedBoxes(d.boxes), goTo = page, contentChanged = true)
+        val m = meta
+        scope.launch { Library.saveMeta(entry.id, m) }
+        return previous
+    }
+
+    /** Renders an uncropped page for the crop editor. */
+    suspend fun renderPage(p: Int, widthPx: Int): ImageBitmap? = doc?.renderThumb(p, widthPx)?.asImageBitmap()
+
+    /**
+     * Margins (l, t, r, b as fractions) that hug the page's ink. Works for text and scanned pages
+     * alike because it looks at the rendered pixels.
+     */
+    suspend fun contentMargins(p: Int): FloatArray? {
+        val bmp = doc?.renderThumb(p, 260) ?: return null
+        return withContext(Dispatchers.Default) {
+            val w = bmp.width
+            val h = bmp.height
+            val px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val c = px[y * w + x]
+                    val lum = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                    if (lum < 225) {
+                        if (x < x0) x0 = x
+                        if (x > x1) x1 = x
+                        if (y < y0) y0 = y
+                        if (y > y1) y1 = y
+                    }
+                }
+            }
+            bmp.recycle()
+            if (x1 < 0) null
+            else {
+                val pad = 0.015f
+                floatArrayOf(
+                    (x0.toFloat() / w - pad).coerceIn(0f, 0.45f),
+                    (y0.toFloat() / h - pad).coerceIn(0f, 0.45f),
+                    (1f - (x1 + 1f) / w - pad).coerceIn(0f, 0.45f),
+                    (1f - (y1 + 1f) / h - pad).coerceIn(0f, 0.45f),
+                )
+            }
+        }
+    }
+
     // ================================================================== export
 
     suspend fun exportAnnotated(): File {
         val store = ink
         if (store != null && store.dirty) { val snap = store.snapshot(); withContext(Dispatchers.IO) { store.save(snap) } }
-        return Export.annotatedPdf(context, entry, doc, store)
+        return Export.annotatedPdf(context, entry, doc, store, meta.crops)
     }
 }

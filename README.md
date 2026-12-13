@@ -16,7 +16,8 @@ Modeled after Samsung Notes' PDF annotation flow, with the navigation it lacks.
 - Pressure-sensitive pen.
 - Highlighter that blends with multiply, so the text stays crisp underneath.
 - Stroke eraser, with "Clear this page".
-- **Straight lines**: a toggle per tool, with **Snap to 90°**, which locks lines to exactly horizontal or vertical. It's on by default for the highlighter.
+- **Straight lines**: the pen can draw ruler-straight lines at any angle, and straight highlights always run horizontally along the text line.
+- Pen thickness moves in 0.5 pt steps (slider or − / + buttons).
 - Hold-to-straighten: pause at the end of any stroke and it snaps into a straight line. Keep moving to adjust it.
 - Undo and redo. One eraser swipe counts as one undo step.
 
@@ -26,6 +27,18 @@ Modeled after Samsung Notes' PDF annotation flow, with the navigation it lacks.
 - The selection toolbar offers: highlight in one of your three text-marker colours, highlight and add a note, copy, or search the document for the text.
 - Tap any mark to change its colour, add or edit a note, copy it or delete it (with Undo).
 - **Notes** tab: every annotated passage with its note, in reading order. Each entry has a link back to its exact spot in the document. You can share all notes as Markdown, and the links in the shared text (`truescribe://note/…`) open the app at the passage.
+
+**Toolbar, docked or floating** (switch any time with the Float / dock button, the ⋮ menu or Appearance)
+- **Docked:** a ribbon under the top bar. The active tool's three presets sit inline, and settings drop down as a full-width drawer.
+- **Floating:** a rail on the lower left or right edge, where the hand holding the tablet rests (tap the grip to switch sides). Presets fan out beside the active tool, and settings open as a bottom sheet.
+
+**Themes**: nine themes with soft gradients and a light scatter of stars. Three are light (Peach Dawn, Mint Breeze, Lilac Cloud), three dark (Midnight Lilac, Deep Sea, Plum Dusk) and three true black for OLED screens (Black Lilac, Black Lagoon, Black Ember).
+- The page colour (Auto / White / Black) is set separately from the theme.
+- "Follow system dark mode" pairs a day theme with a night theme.
+
+**Page cropping (PDF)**: crop one page, copy the crop to all, odd or even pages, fine-tune any page on its own, then apply everything at once.
+- Crop by dragging the frame, with 1 % steppers, or with Fit to content.
+- Crops are stored by TrueScribe and can be undone; "Save PDF with annotations" writes them into the copy as the pages' CropBox.
 
 **Presets**: the pen, highlighter and text marker each have three presets that apply to all your documents. Tap a preset dot to use it. Tap it again, or long-press it, to edit its colour and thickness.
 

@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -121,8 +122,6 @@ import app.margin.reader.reader.ReaderController
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val PenColors = listOf(0xFF1B1B1F, 0xFF1F4FA8, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFE65100, 0xFF00838F, 0xFF757575).map { it.toInt() }
-private val MarkerColors = listOf(0xFFFFD54F, 0xFF9CE37D, 0xFFFF8FB1, 0xFF7FC8F8, 0xFFFFB74D, 0xFFC5A3FF, 0xFF80CBC4, 0xFFB0BEC5).map { it.toInt() }
 
 @Composable
 fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: () -> Unit) {
@@ -162,6 +161,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
     BackHandler {
         when {
+            ctrl.cropOpen -> ctrl.cropOpen = false
             ctrl.panelOpen -> ctrl.panelOpen = false
             ctrl.selection != null -> ctrl.clearSelection()
             ctrl.activeHighlightId != null -> ctrl.dismissPopup()
@@ -182,11 +182,20 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFFE9E6E1))) {
+    val theme = LocalAppTheme.current
+    var toolPanel by remember { mutableStateOf<ToolPanel?>(null) }
+    var appearanceOpen by remember { mutableStateOf(false) }
+    // Page colour follows theme + the separate page-colour setting.
+    LaunchedEffect(theme.id, Appearance.pageMode) { ctrl.setPageTint(pageTintFor(theme, Appearance.pageMode)) }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
+        val ready = !ctrl.loading && ctrl.error == null
+        val docked = Appearance.toolbar == ToolbarStyle.DOCKED
+        ThemedBackground(theme)
         AndroidView(factory = { ctrl.view }, modifier = Modifier.fillMaxSize())
 
-        // ---------------- top: chrome + tool palette
+        // ---------------- top: chrome, docked ribbon and its settings drawer
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
             AnimatedVisibility(
                 visible = ctrl.chromeVisible,
@@ -196,6 +205,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                 TopChrome(
                     ctrl = ctrl,
                     onClose = onClose,
+                    onAppearance = { appearanceOpen = true },
                     onSaveAs = { saveAs.launch(Export.suggestedName(ctrl.entry)) },
                     onShareAnnotated = {
                         scope.launch {
@@ -206,24 +216,47 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                     onShareOriginal = { scope.launch { Export.shareOriginal(context, ctrl.entry) } },
                 )
             }
-            if (!ctrl.loading && ctrl.error == null) {
-                ToolPalette(
+            if (ready && docked) {
+                DockedRibbon(
                     ctrl,
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .then(if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding())
-                        .padding(top = 8.dp),
+                    open = { toolPanel = it },
+                    onFloat = { toolPanel = null; Appearance.setToolbar(context, ToolbarStyle.FLOATING) },
+                    modifier = if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding(),
                 )
+                AnimatedVisibility(visible = toolPanel != null, enter = fadeIn() + slideInVertically { -it / 3 }, exit = fadeOut()) {
+                    toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = maxWidth >= 600.dp) { toolPanel = null } }
+                }
             }
         }
 
-        // ---------------- bottom: search navigator + page scrubber
+        // ---------------- floating rail (lower half of an edge, where the holding hand rests)
+        if (ready && !docked) {
+            FloatingRail(
+                ctrl,
+                open = { toolPanel = it },
+                onDock = { toolPanel = null; Appearance.setToolbar(context, ToolbarStyle.DOCKED) },
+                onRight = Appearance.railOnRight,
+                onFlipSide = { Appearance.flipRail(context) },
+                modifier = Modifier
+                    .align(if (Appearance.railOnRight) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 12.dp)
+                    .offset(y = maxHeight * 0.1f),
+            )
+        }
+
+        // ---------------- bottom: search navigator + page scrubber, or the floating settings sheet
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (ctrl.searchResults.isNotEmpty() && !ctrl.panelOpen) {
+            val sheetOpen = ready && !docked && toolPanel != null
+            if (ctrl.searchResults.isNotEmpty() && !ctrl.panelOpen && !sheetOpen) {
                 SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (ctrl.chromeVisible) Modifier else Modifier.navigationBarsPadding()))
             }
+            AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                toolPanel?.let { p ->
+                    ToolSettingsSheet(ctrl, p, wide = maxWidth >= 600.dp, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
+                }
+            }
             AnimatedVisibility(
-                visible = ctrl.chromeVisible && !ctrl.loading && ctrl.error == null,
+                visible = ctrl.chromeVisible && ready && !sheetOpen,
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) { PageScrubber(ctrl) }
@@ -249,7 +282,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
         // ---------------- text selection toolbar / highlight popup
         val anchor = ctrl.overlayAnchor
-        if (anchor != null && !ctrl.panelOpen && ctrl.noteEditorFor == null) {
+        if (anchor != null && !ctrl.panelOpen && ctrl.noteEditorFor == null && !ctrl.cropOpen) {
             if (ctrl.selection != null && ctrl.selectionFinal) {
                 SelectionToolbar(ctrl, anchor)
             } else if (ctrl.selection == null && ctrl.activeHighlightId != null) {
@@ -266,13 +299,30 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         if (ctrl.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
         ctrl.error?.let { msg ->
             Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(msg, textAlign = TextAlign.Center)
+                Text(msg, textAlign = TextAlign.Center, color = theme.text)
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = onClose) { Text("Back to files") }
             }
         }
+
+        // ---------------- page cropping (full screen)
+        if (ctrl.cropOpen) {
+            CropEditor(ctrl) { previous, cropped ->
+                ctrl.cropOpen = false
+                if (previous != null) scope.launch {
+                    val r = snackbar.showSnackbar(
+                        if (cropped == 0) "Crops removed" else "Crop applied to $cropped page${if (cropped == 1) "" else "s"}",
+                        actionLabel = "Undo", duration = SnackbarDuration.Long,
+                    )
+                    if (r == SnackbarResult.ActionPerformed) ctrl.applyCrops(previous)
+                }
+            }
+        }
+
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
     }
+
+    if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
 }
 
 // ====================================================================== top bar
@@ -281,6 +331,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 private fun TopChrome(
     ctrl: ReaderController,
     onClose: () -> Unit,
+    onAppearance: () -> Unit,
     onSaveAs: () -> Unit,
     onShareAnnotated: () -> Unit,
     onShareOriginal: () -> Unit,
@@ -288,7 +339,8 @@ private fun TopChrome(
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val chapter = ctrl.chapterFor(ctrl.page)
-    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), shadowElevation = 3.dp) {
+    val theme = LocalAppTheme.current
+    Surface(color = theme.bar, contentColor = theme.text) {
         Row(
             Modifier.statusBarsPadding().fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -321,7 +373,14 @@ private fun TopChrome(
                     CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false); menu = false }
                     CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
                     HorizontalDivider()
-                    CheckItem("Dark pages", ctrl.darkPages) { ctrl.toggleDarkPages() }
+                    DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
+                    CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
+                        Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
+                        menu = false
+                    }
+                    if (ctrl.canCrop) {
+                        DropdownMenuItem(text = { Text("Crop pages…") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.cropOpen = true })
+                    }
                     CheckItem("Draw with finger", ctrl.tools.fingerDraws) { ctrl.updateTools(ctrl.tools.copy(fingerDraws = !ctrl.tools.fingerDraws)) }
                     var vol by remember { mutableStateOf(Prefs.volumeKeys(context)) }
                     CheckItem("Volume keys turn pages", vol) { vol = !vol; Prefs.setVolumeKeys(context, vol) }
@@ -360,225 +419,6 @@ private fun CheckItem(label: String, checked: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         leadingIcon = { if (checked) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
     )
-}
-
-// ====================================================================== tool palette
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ToolPalette(ctrl: ReaderController, modifier: Modifier) {
-    val t = ctrl.tools
-    /** Which popover is open: a preset editor (kind + index) or a tool info card. */
-    var editing by remember { mutableStateOf<Pair<ToolKind, Int>?>(null) }
-    var info by remember { mutableStateOf<ToolKind?>(null) }
-
-    fun tapTool(k: ToolKind) {
-        if (t.tool != k) { ctrl.updateTools(t.copy(tool = k)); return }
-        // Tapping the active tool again opens its settings.
-        if (t.presets(k) != null) editing = Pair(k, t.presetIndex(k)) else info = k
-    }
-
-    Surface(
-        modifier.padding(horizontal = 8.dp),
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
-        shadowElevation = 6.dp,
-    ) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ToolButton(ToolIcons.Pen, "Pen", t.tool == ToolKind.PEN, Color(t.penColor)) { tapTool(ToolKind.PEN) }
-            ToolButton(ToolIcons.Highlighter, "Highlighter", t.tool == ToolKind.HIGHLIGHTER, Color(t.hlColor)) { tapTool(ToolKind.HIGHLIGHTER) }
-            ToolButton(ToolIcons.TextMarker, "Text marker", t.tool == ToolKind.TEXT_MARKER, Color(t.textColor)) { tapTool(ToolKind.TEXT_MARKER) }
-            Box {
-                ToolButton(ToolIcons.Select, "Select text", t.tool == ToolKind.SELECT, null) { tapTool(ToolKind.SELECT) }
-                DropdownMenu(info == ToolKind.SELECT, onDismissRequest = { info = null }) {
-                    InfoCard(
-                        "Select text",
-                        "Drag the pen across text to select it, then copy, search, highlight or add a note. " +
-                            "With your finger, long-press a word and drag. Pull the blue handles to adjust.",
-                    )
-                }
-            }
-            Box {
-                ToolButton(ToolIcons.Eraser, "Eraser", t.tool == ToolKind.ERASER, null) { tapTool(ToolKind.ERASER) }
-                DropdownMenu(info == ToolKind.ERASER, onDismissRequest = { info = null }) {
-                    EraserSettings(ctrl) { info = null }
-                }
-            }
-
-            val kind = t.tool
-            val presets = t.presets(kind)
-            if (presets != null) {
-                VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-                Box {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        presets.forEachIndexed { i, p ->
-                            PresetDot(
-                                preset = p, kind = kind, selected = i == t.presetIndex(kind),
-                                onClick = {
-                                    if (i == t.presetIndex(kind)) editing = Pair(kind, i)
-                                    else ctrl.updateTools(t.selectPreset(kind, i))
-                                },
-                                onLongClick = { ctrl.updateTools(t.selectPreset(kind, i)); editing = Pair(kind, i) },
-                            )
-                        }
-                    }
-                    DropdownMenu(editing != null, onDismissRequest = { editing = null }) {
-                        editing?.let { (k, i) -> PresetEditor(ctrl, k, i) }
-                    }
-                }
-            }
-            if (kind == ToolKind.PEN || kind == ToolKind.HIGHLIGHTER) {
-                val straightOn = if (kind == ToolKind.PEN) t.penStraight else t.hlStraight
-                ToolButton(
-                    ToolIcons.StraightLine,
-                    if (straightOn) "Straight lines on" else "Straight lines off",
-                    selected = straightOn, accent = null,
-                ) {
-                    ctrl.updateTools(if (kind == ToolKind.PEN) t.copy(penStraight = !t.penStraight) else t.copy(hlStraight = !t.hlStraight))
-                }
-            }
-            VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-            IconButton(onClick = { ctrl.undo() }, enabled = ctrl.canUndo) { Icon(Icons.Filled.Undo, "Undo") }
-            IconButton(onClick = { ctrl.redo() }, enabled = ctrl.canRedo) { Icon(Icons.Filled.Redo, "Redo") }
-        }
-    }
-}
-
-/** One of a tool's three presets: a colour dot sized by thickness. Tap to use, tap again (or hold) to edit. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun PresetDot(preset: Preset, kind: ToolKind, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val inner = when (kind) {
-        ToolKind.PEN -> (8f + preset.width * 3f).coerceIn(8f, 24f)
-        ToolKind.HIGHLIGHTER -> (8f + preset.width * 0.7f).coerceIn(10f, 24f)
-        else -> 20f
-    }
-    Box(
-        Modifier.padding(horizontal = 2.dp).size(40.dp)
-            .border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(inner.dp)
-                .background(Color(preset.color), if (kind == ToolKind.PEN) CircleShape else RoundedCornerShape(3.dp))
-                .border(1.dp, Color(0x33000000), if (kind == ToolKind.PEN) CircleShape else RoundedCornerShape(3.dp)),
-        )
-    }
-}
-
-@Composable
-private fun ToolButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    accent: Color?,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    Box(
-        Modifier.padding(2.dp).size(44.dp).background(bg, CircleShape).clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, label, tint = when {
-            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-            selected -> MaterialTheme.colorScheme.onPrimaryContainer
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        })
-        if (accent != null) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(width = 16.dp, height = 3.dp).background(accent, RoundedCornerShape(2.dp)))
-        }
-    }
-}
-
-@Composable
-private fun PresetEditor(ctrl: ReaderController, kind: ToolKind, index: Int) {
-    val t = ctrl.tools
-    val preset = t.presets(kind)?.getOrNull(index) ?: return
-    val name = when (kind) {
-        ToolKind.PEN -> "Pen"
-        ToolKind.HIGHLIGHTER -> "Highlighter"
-        else -> "Text marker"
-    }
-    val palette = if (kind == ToolKind.PEN) PenColors else MarkerColors
-    fun edit(p: Preset) = ctrl.updateTools(t.editPreset(kind, index, p))
-    Column(Modifier.width(312.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("$name · preset ${index + 1}", style = MaterialTheme.typography.titleSmall)
-        Text("Presets are shared by all your documents.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        ColorRow(palette, preset.color) { edit(preset.copy(color = it)) }
-        if (kind != ToolKind.TEXT_MARKER) {
-            Spacer(Modifier.height(12.dp))
-            Text("Thickness  ${"%.1f".format(preset.width)} pt", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = preset.width,
-                onValueChange = { edit(preset.copy(width = it)) },
-                valueRange = if (kind == ToolKind.PEN) 0.5f..6f else 4f..24f,
-            )
-            val straight = if (kind == ToolKind.PEN) t.penStraight else t.hlStraight
-            SwitchRow(
-                "Straight lines",
-                if (kind == ToolKind.PEN) "Every pen stroke becomes a ruler-straight line" else "Every highlight becomes a straight bar",
-                straight,
-            ) { ctrl.updateTools(if (kind == ToolKind.PEN) t.copy(penStraight = it) else t.copy(hlStraight = it)) }
-            SwitchRow("Snap to 90°", "Straight lines lock to exactly horizontal or vertical", t.snap90) {
-                ctrl.updateTools(t.copy(snap90 = it))
-            }
-            Spacer(Modifier.height(6.dp))
-            Text("Tip: pause for a moment at the end of any stroke to straighten it.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "Drag the pen across text to mark it. Tap a mark to change its colour or attach a note — notes collect in the Notes tab. " +
-                    "Works on text PDFs, OCR-processed scans and ebooks.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColorRow(colors: List<Int>, selected: Int, size: Int = 30, onPick: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        colors.forEach { c ->
-            val isSel = (c and 0xFFFFFF) == (selected and 0xFFFFFF)
-            Box(
-                Modifier.size(size.dp)
-                    .background(Color(c), CircleShape)
-                    .border(if (isSel) 3.dp else 1.dp, if (isSel) MaterialTheme.colorScheme.primary else Color(0x33000000), CircleShape)
-                    .clickable { onPick(c) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun InfoCard(title: String, body: String) {
-    Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(6.dp))
-        Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun EraserSettings(ctrl: ReaderController, dismiss: () -> Unit) {
-    Column(Modifier.width(300.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Stroke eraser", style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Removes whole pen and highlighter strokes (text marks are removed from their own menu). You can also erase without switching tools: hold the pen's side button, or use the eraser end of the stylus.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { ctrl.clearPage(); dismiss() }, enabled = ctrl.hasInkOnPage()) { Text("Clear this page") }
-    }
 }
 
 // ====================================================================== text selection & highlight popups
@@ -688,17 +528,6 @@ private fun NoteEditor(ctrl: ReaderController, id: String) {
     )
 }
 
-@Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
 // ====================================================================== bottom
 
 @Composable
@@ -706,7 +535,7 @@ private fun PageScrubber(ctrl: ReaderController) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shownPage = dragging?.roundToInt() ?: ctrl.page
     val chapter = ctrl.chapterFor(shownPage)
-    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), shadowElevation = 3.dp) {
+    Surface(color = LocalAppTheme.current.bar, contentColor = LocalAppTheme.current.text) {
         Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { ctrl.view.prevPage() }) { Icon(Icons.Filled.ChevronLeft, "Previous page") }

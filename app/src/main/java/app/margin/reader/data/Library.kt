@@ -52,6 +52,8 @@ data class DocMeta(
     val em: Float = 11f,                 // EPUB font size
     val layoutAspect: Float = 0f,        // EPUB page height / width, fixed at first open
     val continuous: Boolean = false,     // false = page-by-page swiping
+    /** Page crops as margins (left, top, right, bottom), fractions of the page; applied in the reader, never to the file. */
+    val crops: Map<Int, FloatArray> = emptyMap(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("positionMark", positionMark)
@@ -59,6 +61,9 @@ data class DocMeta(
         put("em", em.toDouble())
         put("layoutAspect", layoutAspect.toDouble())
         put("continuous", continuous)
+        put("crops", JSONObject().apply {
+            crops.forEach { (page, m) -> put(page.toString(), JSONArray().apply { m.forEach { put(it.toDouble()) } }) }
+        })
         put("bookmarks", JSONArray().apply {
             bookmarks.forEach { b ->
                 put(JSONObject().apply {
@@ -72,6 +77,13 @@ data class DocMeta(
     companion object {
         fun fromJson(o: JSONObject): DocMeta {
             val arr = o.optJSONArray("bookmarks") ?: JSONArray()
+            val cropObj = o.optJSONObject("crops")
+            val crops = HashMap<Int, FloatArray>()
+            cropObj?.keys()?.forEach { k ->
+                val a = cropObj.optJSONArray(k) ?: return@forEach
+                val page = k.toIntOrNull() ?: return@forEach
+                if (a.length() == 4) crops[page] = FloatArray(4) { i -> a.optDouble(i, 0.0).toFloat() }
+            }
             val bms = (0 until arr.length()).map { i ->
                 val b = arr.getJSONObject(i)
                 Bookmark(b.optString("id", UUID.randomUUID().toString()), b.optLong("mark", -1L), b.optInt("page"), b.optString("title"), b.optLong("createdAt"))
@@ -83,6 +95,7 @@ data class DocMeta(
                 em = o.optDouble("em", 11.0).toFloat(),
                 layoutAspect = o.optDouble("layoutAspect", 0.0).toFloat(),
                 continuous = o.optBoolean("continuous", false),
+                crops = crops,
             )
         }
     }

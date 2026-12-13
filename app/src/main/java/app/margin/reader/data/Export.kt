@@ -19,7 +19,7 @@ object Export {
      * Merges the app's ink into a copy of the PDF. Uses an already open document when given,
      * otherwise opens one just for the export.
      */
-    suspend fun annotatedPdf(context: Context, e: BookEntry, open: MuDoc? = null, ink: InkStore? = null): File {
+    suspend fun annotatedPdf(context: Context, e: BookEntry, open: MuDoc? = null, ink: InkStore? = null, crops: Map<Int, FloatArray>? = null): File {
         require(e.format == BookFormat.PDF) { "Annotations can only be merged into PDF files" }
         val store = ink ?: InkStore(Library.inkFile(e, 11f)).also { withContext(Dispatchers.IO) { it.load() } }
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -27,7 +27,7 @@ object Export {
         val out = File(dir, suggestedName(e))
         val doc = open ?: MuDoc.open(Library.bookFile(e).absolutePath, null)
         try {
-            doc.exportWithInk(out, store.snapshot())
+            doc.exportWithInk(out, store.snapshot(), crops ?: Library.loadMeta(e.id).crops)
         } finally {
             if (open == null) doc.close()
         }

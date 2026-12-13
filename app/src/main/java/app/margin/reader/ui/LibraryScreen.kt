@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -121,6 +122,8 @@ fun LibraryScreen(
     var sortMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<BookEntry?>(null) }
     var deleteTarget by remember { mutableStateOf<BookEntry?>(null) }
+    var appearanceOpen by remember { mutableStateOf(false) }
+    val theme = LocalAppTheme.current
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) onImport(uris)
@@ -148,6 +151,8 @@ fun LibraryScreen(
             }
         }
 
+    Box(Modifier.fillMaxSize()) {
+    ThemedBackground(theme)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -182,8 +187,12 @@ fun LibraryScreen(
                     IconButton(onClick = { grid = !grid; Prefs.setLibraryGrid(context, grid) }) {
                         Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, if (grid) "List view" else "Grid view")
                     }
+                    IconButton(onClick = { appearanceOpen = true }) { Icon(Icons.Filled.Palette, "Appearance and themes") }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = theme.bar, titleContentColor = theme.text,
+                    actionIconContentColor = theme.text, navigationIconContentColor = theme.text,
+                ),
             )
         },
         floatingActionButton = {
@@ -194,7 +203,8 @@ fun LibraryScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
+        contentColor = theme.text,
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Row(
@@ -276,6 +286,9 @@ fun LibraryScreen(
             }
         }
     }
+
+    }
+    if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
 
     renameTarget?.let { book ->
         var text by remember(book.id) { mutableStateOf(book.title) }

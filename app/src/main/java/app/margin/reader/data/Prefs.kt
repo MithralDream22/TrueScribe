@@ -25,7 +25,8 @@ object Prefs {
         val d = ToolConfig()
         return ToolConfig(
             tool = ToolKind.of(p.getInt("tool", d.tool.code)),
-            penPresets = decode(p.getString("penPresets", null), ToolConfig.DEFAULT_PEN),
+            penPresets = decode(p.getString("penPresets", null), ToolConfig.DEFAULT_PEN)
+                .map { it.copy(width = (Math.round(it.width * 2f) / 2f).coerceIn(0.5f, 6f)) },
             penIndex = p.getInt("penIndex", 0).coerceIn(0, 2),
             hlPresets = decode(p.getString("hlPresets", null), ToolConfig.DEFAULT_HL),
             hlIndex = p.getInt("hlIndex", 0).coerceIn(0, 2),
@@ -33,7 +34,6 @@ object Prefs {
             textIndex = p.getInt("textIndex", 0).coerceIn(0, 2),
             penStraight = p.getBoolean("penStraight", d.penStraight),
             hlStraight = p.getBoolean("hlStraight", d.hlStraight),
-            snap90 = p.getBoolean("snap90", d.snap90),
             fingerDraws = p.getBoolean("fingerDraws", d.fingerDraws),
         )
     }
@@ -45,12 +45,10 @@ object Prefs {
             .putString("hlPresets", encode(t.hlPresets)).putInt("hlIndex", t.hlIndex)
             .putString("textPresets", encode(t.textPresets)).putInt("textIndex", t.textIndex)
             .putBoolean("penStraight", t.penStraight).putBoolean("hlStraight", t.hlStraight)
-            .putBoolean("snap90", t.snap90).putBoolean("fingerDraws", t.fingerDraws)
+            .putBoolean("fingerDraws", t.fingerDraws)
             .apply()
     }
 
-    fun darkPages(c: Context) = sp(c).getBoolean("darkPages", false)
-    fun setDarkPages(c: Context, v: Boolean) = sp(c).edit().putBoolean("darkPages", v).apply()
 
     fun volumeKeys(c: Context) = sp(c).getBoolean("volumeKeys", true)
     fun setVolumeKeys(c: Context, v: Boolean) = sp(c).edit().putBoolean("volumeKeys", v).apply()

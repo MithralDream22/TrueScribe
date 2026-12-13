@@ -43,8 +43,24 @@ object ToolIcons {
             stroke = "M8.5,3.5 C10.5,3.5 12,4.2 12,6 C12,4.2 13.5,3.5 15.5,3.5 M12,6 L12,18 M8.5,20.5 C10.5,20.5 12,19.8 12,18 C12,19.8 13.5,20.5 15.5,20.5 M9.5,12 L14.5,12",
             strokeWidth = 1.8f)
     }
-    /** Straight line with a right-angle marker: "straight lines that snap to 90°". */
+    /** Pen straight line: a diagonal ruler line with end points. */
     val StraightLine: ImageVector by lazy {
-        icon("StraightLine", stroke = "M4,19 L20,19 M4,19 L4,5 M4,14 L9,14 L9,19", strokeWidth = 2f)
+        icon("StraightLine", fill = "M3,19 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z M17,5 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z",
+            stroke = "M5,19 L19,5", strokeWidth = 2f)
+    }
+    /** Highlighter straight across: a horizontal bar on a text line. */
+    val StraightAcross: ImageVector by lazy {
+        icon("StraightAcross", fill = "M3,10 L21,10 L21,15 L3,15 Z", stroke = "M3,19.5 L21,19.5", strokeWidth = 1.6f)
+    }
+    /** Undock: a bar with a floating rail below it. */
+    val FloatToolbar: ImageVector by lazy {
+        icon("FloatToolbar", stroke = "M4.5,3 L19.5,3 Q21,3 21,4.5 L21,5.5 Q21,7 19.5,7 L4.5,7 Q3,7 3,5.5 L3,4.5 Q3,3 4.5,3 Z M12,7 L12,10 M12,10 Q15,10 15,13 L15,18 Q15,21 12,21 Q9,21 9,18 L9,13 Q9,10 12,10 Z", strokeWidth = 1.8f)
+    }
+    /** Dock: arrow up into the top bar. */
+    val DockToolbar: ImageVector by lazy {
+        icon("DockToolbar", stroke = "M4.5,3 L19.5,3 Q21,3 21,4.5 L21,5.5 Q21,7 19.5,7 L4.5,7 Q3,7 3,5.5 L3,4.5 Q3,3 4.5,3 Z M12,21 L12,11 M8.5,14.5 L12,11 L15.5,14.5", strokeWidth = 1.8f)
+    }
+    val EditPencil: ImageVector by lazy {
+        icon("EditPencil", stroke = "M4,20 L8,20 L19,9 L15,5 L4,16 Z", strokeWidth = 2f)
     }
 }

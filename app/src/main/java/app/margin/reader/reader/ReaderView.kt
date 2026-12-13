@@ -58,10 +58,8 @@ data class ToolConfig(
     val textIndex: Int = 0,
     /** Every pen stroke becomes a straight line. */
     val penStraight: Boolean = false,
-    /** Every highlighter stroke becomes a straight line. */
+    /** Every highlighter stroke becomes a straight, horizontal bar. */
     val hlStraight: Boolean = true,
-    /** Straight lines snap to exactly horizontal or vertical. */
-    val snap90: Boolean = true,
     /** Off = fingers only navigate (stylus-first). On = one finger draws, two fingers navigate. */
     val fingerDraws: Boolean = false,
 ) {
@@ -104,13 +102,40 @@ data class ToolConfig(
     }
 
     companion object {
-        val DEFAULT_PEN = listOf(Preset(0xFF1B1B1F.toInt(), 1.4f), Preset(0xFF1F4FA8.toInt(), 1.4f), Preset(0xFFC62828.toInt(), 2.4f))
+        val DEFAULT_PEN = listOf(Preset(0xFF1B1B1F.toInt(), 1.5f), Preset(0xFF1F4FA8.toInt(), 1.5f), Preset(0xFFC62828.toInt(), 2.5f))
         val DEFAULT_HL = listOf(Preset(0xFFFFD54F.toInt(), 11f), Preset(0xFF9CE37D.toInt(), 11f), Preset(0xFFFF8FB1.toInt(), 11f))
         val DEFAULT_TEXT = listOf(Preset(0xFFFFD54F.toInt(), 0f), Preset(0xFF9CE37D.toInt(), 0f), Preset(0xFF7FC8F8.toInt(), 0f))
     }
 }
 
 enum class TapZone { LEFT, CENTER, RIGHT }
+
+/**
+ * Page colour override: white maps to [bg], black to [fg] (a colour-preserving inversion for
+ * dark and black pages). Null on the view means pages render as they are.
+ */
+data class PageTint(val bg: Int, val fg: Int) {
+    val dark: Boolean get() = (Color.red(bg) * 299 + Color.green(bg) * 587 + Color.blue(bg) * 114) / 1000 < 128
+
+    fun filter(): ColorMatrixColorFilter {
+        fun row(b: Int, f: Int, i: Int): FloatArray {
+            val r = FloatArray(5)
+            r[i] = (b - f) / 255f
+            r[4] = f.toFloat()
+            return r
+        }
+        val m = row(Color.red(bg), Color.red(fg), 0) + row(Color.green(bg), Color.green(fg), 1) +
+            row(Color.blue(bg), Color.blue(fg), 2) + floatArrayOf(0f, 0f, 0f, 1f, 0f)
+        return ColorMatrixColorFilter(ColorMatrix(m))
+    }
+
+    /** Maps an ink colour the same way the page is mapped, so ink stays legible. */
+    fun map(c: Int): Int {
+        fun ch(v: Int, b: Int, f: Int) = (f + (b - f) * v / 255f).toInt().coerceIn(0, 255)
+        return Color.argb(Color.alpha(c), ch(Color.red(c), Color.red(bg), Color.red(fg)),
+            ch(Color.green(c), Color.green(bg), Color.green(fg)), ch(Color.blue(c), Color.blue(bg), Color.blue(fg)))
+    }
+}
 
 /**
  * The page surface. Fingers navigate (swipe, scroll, pinch, double-tap zoom); the stylus always
@@ -158,8 +183,10 @@ class ReaderView(context: Context) : View(context) {
     var tools = ToolConfig()
         set(value) { field = value; invalidate() }
 
-    var darkPages = false
-        set(value) { field = value; invalidate() }
+    var pageTint: PageTint? = null
+        set(value) { field = value; tintFilter = value?.filter(); invalidate() }
+    private var tintFilter: ColorMatrixColorFilter? = null
+    private val darkPages: Boolean get() = pageTint?.dark == true
 
     var bookmarkedPages: Set<Int> = emptySet()
         set(value) { field = value; invalidate() }
@@ -195,12 +222,7 @@ class ReaderView(context: Context) : View(context) {
     private val pageGap = 10f * density
     private val pageMargin = 6f * density
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val invertFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-        -1f, 0f, 0f, 0f, 255f,
-        0f, -1f, 0f, 0f, 255f,
-        0f, 0f, -1f, 0f, 255f,
-        0f, 0f, 0f, 1f, 0f,
-    )))
+    private val pageOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x29FFFFFF }
     private val placeholderPaint = Paint().apply { color = Color.WHITE }
     private val shadowPaint = Paint().apply { color = 0x22000000 }
     private val penPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -274,11 +296,11 @@ class ReaderView(context: Context) : View(context) {
 
     // ================================================================== public API
 
-    fun setDocument(d: MuDoc, store: InkStore, startPage: Int, continuousMode: Boolean) {
+    fun setDocument(d: MuDoc, store: InkStore, startPage: Int, continuousMode: Boolean, pageBoxes: Array<PageBox> = d.boxes) {
         doc = d
         ink = store
         continuous = continuousMode
-        boxes = d.boxes
+        boxes = pageBoxes
         pendingStartPage = startPage.coerceIn(0, max(0, boxes.size - 1))
         cur = pendingStartPage
         zoom = 1f
@@ -566,7 +588,7 @@ class ReaderView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(if (darkPages) 0xFF161618.toInt() else 0xFFE9E6E1.toInt())
+        // The themed background is drawn by the UI behind this (transparent) view.
         if (pageRects.isEmpty()) return
         val vis = visiblePages()
         val want = HashSet<Int>()
@@ -576,13 +598,15 @@ class ReaderView(context: Context) : View(context) {
         if (vis.last < pageRects.size - 1) want += vis.last + 1
         wanted = want
 
-        bitmapPaint.colorFilter = if (darkPages) invertFilter else null
-        placeholderPaint.color = if (darkPages) 0xFF2A2A2D.toInt() else Color.WHITE
+        bitmapPaint.colorFilter = tintFilter
+        placeholderPaint.color = pageTint?.bg ?: Color.WHITE
+        pageOutlinePaint.strokeWidth = density
 
         for (i in vis) {
             val sr = screenRect(i, RectF())
             if (sr.right < 0 || sr.left > width || sr.bottom < 0 || sr.top > height) continue
             canvas.drawRect(sr.left + density, sr.top + 2 * density, sr.right + density, sr.bottom + 2 * density, shadowPaint)
+            if (darkPages) canvas.drawRect(sr, pageOutlinePaint)
             val bmp = baseCache.get(i)
             if (bmp != null && !bmp.isRecycled) canvas.drawBitmap(bmp, null, sr, bitmapPaint)
             else { canvas.drawRect(sr, placeholderPaint); requestBase(i) }
@@ -632,8 +656,7 @@ class ReaderView(context: Context) : View(context) {
         return tmpPath
     }
 
-    private fun displayColor(c: Int): Int =
-        if (!darkPages) c else Color.argb(Color.alpha(c), 255 - Color.red(c), 255 - Color.green(c), 255 - Color.blue(c))
+    private fun displayColor(c: Int): Int = pageTint?.map(c) ?: c
 
     private fun drawInk(canvas: Canvas, page: Int) {
         val strokes = ink?.strokes(page) ?: emptyList()
@@ -678,10 +701,11 @@ class ReaderView(context: Context) : View(context) {
         val maxPx = 6_000_000f
         if (w * h > maxPx) { val f = sqrt(maxPx / (w * h)); s *= f; w *= f; h *= f }
         val gen = layoutGen
+        val origin = boxes[i]
         sc.launch {
             val bmp = withContext(MuThread.dispatcher) {
                 if (i !in wanted || gen != layoutGen) null
-                else d.renderBlocking(i, s, 0, 0, w.roundToInt(), h.roundToInt(), null)
+                else d.renderBlocking(i, s, 0, 0, w.roundToInt(), h.roundToInt(), null, origin.x0, origin.y0)
             }
             pendingBase.remove(i)
             if (bmp != null && gen == layoutGen) {
@@ -719,10 +743,11 @@ class ReaderView(context: Context) : View(context) {
             val r = pageRects[i]
             val content = RectF(r.left + px / z, r.top + py / z, r.left + (px + w) / z, r.top + (py + h) / z)
             val s = scales[i] * z
+            val origin = boxes[i]
             sc.launch {
                 val bmp = withContext(MuThread.dispatcher) {
                     if (tileCookie !== cookie || gen != layoutGen) null
-                    else d.renderBlocking(i, s, px, py, w, h, cookie)
+                    else d.renderBlocking(i, s, px, py, w, h, cookie, origin.x0, origin.y0)
                 }
                 if (bmp != null && tileCookie === cookie && gen == layoutGen && abs(zoom - z) < 0.001f) {
                     tiles[i] = Tile(i, content, bmp, z)
@@ -1079,7 +1104,6 @@ class ReaderView(context: Context) : View(context) {
             color = if (kind == ToolKind.HIGHLIGHTER) t.hlColor else t.penColor,
             width = if (kind == ToolKind.HIGHLIGHTER) t.hlWidth else t.penWidth,
             straight = straight,
-            snap90 = t.snap90,
         ).also { it.add(toPageX(page, x), toPageY(page, y), pressureOf(e, idx, finger)) }
         holdAnchorX = x; holdAnchorY = y
         removeCallbacks(holdToStraighten)
@@ -1448,7 +1472,6 @@ class LiveStroke(
     val color: Int,
     val width: Float,
     straight: Boolean,
-    private val snap90: Boolean,
 ) {
     var straight = straight
         private set
@@ -1477,8 +1500,9 @@ class LiveStroke(
     private fun setEnd(x: Float, y: Float, p: Float) {
         var tx = x; var ty = y
         val dx = x - sx; val dy = y - sy
-        if (snap90) {
-            if (abs(dx) >= abs(dy)) ty = sy else tx = sx
+        if (kind == ToolKind.HIGHLIGHTER) {
+            // Straight highlights always run horizontally along the text line.
+            ty = sy
         } else {
             // Gentle magnet to the axes even when free-angle lines are allowed.
             val deg = Math.toDegrees(atan2(abs(dy), abs(dx)).toDouble())

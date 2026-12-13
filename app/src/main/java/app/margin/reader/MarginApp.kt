@@ -10,6 +10,7 @@ class MarginApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Library.init(this)
+        app.margin.reader.ui.Appearance.init(this)
     }
 
     companion object {

@@ -15,6 +15,7 @@ import com.artifex.mupdf.fitz.PDFPage
 import com.artifex.mupdf.fitz.Page
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Quad
+import com.artifex.mupdf.fitz.Rect
 import com.artifex.mupdf.fitz.StructuredText
 import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -179,10 +180,15 @@ class MuDoc private constructor(
      * Renders part of a page. ([px],[py]) is the top-left of the patch in page pixel space at
      * [scale] pixels per point. Must be called on [MuThread].
      */
-    fun renderBlocking(index: Int, scale: Float, px: Int, py: Int, w: Int, h: Int, cookie: Cookie?): Bitmap? {
+    fun renderBlocking(
+        index: Int, scale: Float, px: Int, py: Int, w: Int, h: Int, cookie: Cookie?,
+        originX: Float? = null, originY: Float? = null,
+    ): Bitmap? {
         if (index !in 0 until pageCount || w <= 0 || h <= 0) return null
         val c = try { cached(index) } catch (e: Throwable) { return null }
-        val box = boxes.getOrNull(index) ?: return null
+        val full = boxes.getOrNull(index) ?: return null
+        // A cropped page renders from its crop origin instead of the page corner.
+        val box = PageBox(originX ?: full.x0, originY ?: full.y0, full.w, full.h)
         val bmp = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) { return null }
         bmp.eraseColor(Color.WHITE)
         val ctm = Matrix(scale, 0f, 0f, scale, -box.x0 * scale, -box.y0 * scale)
@@ -336,7 +342,7 @@ class MuDoc private constructor(
      * Writes a copy of the PDF with the app's ink merged in as standard PDF ink annotations.
      * The original file is never modified.
      */
-    suspend fun exportWithInk(dest: File, inkByPage: Map<Int, List<Stroke>>) = withContext(MuThread.dispatcher) {
+    suspend fun exportWithInk(dest: File, inkByPage: Map<Int, List<Stroke>>, crops: Map<Int, FloatArray> = emptyMap()) = withContext(MuThread.dispatcher) {
         require(isPdf) { "Only PDF documents can be exported with annotations" }
         val copy = Document.openDocument(path)
         try {
@@ -358,6 +364,15 @@ class MuDoc private constructor(
                     annot.update()
                 }
                 page.update()
+                page.destroy()
+            }
+            // Crops become the pages' CropBox, so every PDF reader shows them.
+            for ((pageIndex, m) in crops) {
+                if (pageIndex !in 0 until pdf.countPages() || m.size < 4) continue
+                val page = pdf.loadPage(pageIndex) as PDFPage
+                val b = page.bounds
+                val w = b.x1 - b.x0; val h = b.y1 - b.y0
+                page.setCropBox(Rect(b.x0 + m[0] * w, b.y0 + m[1] * h, b.x1 - m[2] * w, b.y1 - m[3] * h))
                 page.destroy()
             }
             dest.parentFile?.mkdirs()
