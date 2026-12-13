@@ -190,6 +190,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
+        val settingsWide = maxWidth >= 600.dp
         val ready = !ctrl.loading && ctrl.error == null
         val docked = Appearance.toolbar == ToolbarStyle.DOCKED
         ThemedBackground(theme)
@@ -224,7 +225,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                     modifier = if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding(),
                 )
                 AnimatedVisibility(visible = toolPanel != null, enter = fadeIn() + slideInVertically { -it / 3 }, exit = fadeOut()) {
-                    toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = maxWidth >= 600.dp) { toolPanel = null } }
+                    toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = settingsWide) { toolPanel = null } }
                 }
             }
         }
@@ -252,7 +253,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             }
             AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                 toolPanel?.let { p ->
-                    ToolSettingsSheet(ctrl, p, wide = maxWidth >= 600.dp, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
+                    ToolSettingsSheet(ctrl, p, wide = settingsWide, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
                 }
             }
             AnimatedVisibility(
