@@ -2,6 +2,33 @@
 
 Modeled after Samsung Notes' PDF annotation flow, with the navigation it lacks.
 
+## Mission
+
+TrueScribe is free and open-source software, built on the work of others. This is how we see that.
+
+### Not theft
+
+Everything changed or written here goes back to the public under FOSS licenses, the same way it reached us. TrueScribe is published under the most permissive license its components allow.
+
+### Not plagiarism
+
+Credit belongs to the people whose work this stands on. Every project TrueScribe builds on is listed below with its authors, its license and, where one exists, a way to support it. We take no glory for ourselves.
+
+### Why bother
+
+FOSS has had an ergonomics problem for decades: the code underneath is solid, but the interfaces on top often don't respect the user's time or intelligence. Gardiner Bryant puts it well in [Hammers Without Handles](https://gardinerbryant.com/hammers-without-handles-linux-ux-sucks/). Free software can compete with the best proprietary apps once its interfaces are designed with purpose, instead of resembling the controls of a German WW1 nuclear submarine. TrueScribe is that attempt for reading and annotating documents.
+
+### Credits
+
+| Project | Author(s) | License | Support / donate |
+|---|---|---|---|
+| [MuPDF](https://mupdf.com) | Artifex Software | AGPL-3.0 | [mupdf.com](https://mupdf.com) (commercial licensing funds its development) |
+| [Jetpack Compose & AndroidX](https://developer.android.com/jetpack) | Google and the Android Open Source Project | Apache-2.0 | — |
+| [Kotlin](https://kotlinlang.org) & [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | JetBrains and contributors | Apache-2.0 | — |
+| [Material Design icons](https://github.com/google/material-design-icons) | Google | Apache-2.0 | — |
+
+TrueScribe's own source code is MIT-licensed. Because the app links MuPDF, a built APK as a whole is distributed under the AGPL-3.0.
+
 ## What it does
 
 **Stylus-first input**

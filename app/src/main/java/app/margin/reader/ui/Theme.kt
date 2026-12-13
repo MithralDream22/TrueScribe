@@ -37,8 +37,8 @@ enum class PageMode(val label: String) { AUTO("Auto"), WHITE("White"), BLACK("Bl
 enum class ToolbarStyle { DOCKED, FLOATING }
 
 /**
- * One app theme. [bar] is the translucent colour of top bars, ribbons and the rail; [sheet] is
- * the near-opaque colour of panels and sheets; [soft]/[onSoft] is the selected-tool pill.
+ * One app theme. [bar] is the (opaque) colour of top bars, ribbons and the rail; [sheet] is
+ * the colour of panels and sheets; [soft]/[onSoft] is the selected-tool pill.
  */
 @Immutable
 data class AppTheme(
@@ -71,29 +71,29 @@ object Themes {
     val all: List<AppTheme> = listOf(
         // ---------------------------------------------------------------- light
         AppTheme("peach", "Peach Dawn", ThemeMode.LIGHT, listOf(c(0xFFFDE7DA), c(0xFFF9DCE8), c(0xFFE6E0F8)),
-            bar = c(0xC7FFFAF7), sheet = c(0xF5FFFBF9), field = c(0x73F2D6DE), line = c(0x2450323C),
+            bar = c(0xFFFFFAF7), sheet = c(0xFFFFFBF9), field = c(0x73F2D6DE), line = c(0x2450323C),
             text = c(0xFF2B2230), muted = c(0xFF6B5A63), accent = c(0xFFB8475E), soft = c(0xFFF6D0D9), onSoft = c(0xFF4F1626),
             page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFF3BE96))),
         AppTheme("mint", "Mint Breeze", ThemeMode.LIGHT, listOf(c(0xFFDCF4EA), c(0xFFE0EEF9), c(0xFFECE6F8)),
-            bar = c(0xC7F9FFFC), sheet = c(0xF5FAFFFD), field = c(0x66BEE4D6), line = c(0x241E463C),
+            bar = c(0xFFF9FFFC), sheet = c(0xFFFAFFFD), field = c(0x66BEE4D6), line = c(0x241E463C),
             text = c(0xFF1F2E2B), muted = c(0xFF51645F), accent = c(0xFF2A7565), soft = c(0xFFC9EBDF), onSoft = c(0xFF0C362D),
             page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFAEE0CF))),
         AppTheme("lilac", "Lilac Cloud", ThemeMode.LIGHT, listOf(c(0xFFECE3FB), c(0xFFF7E2F0), c(0xFFFFF0DA)),
-            bar = c(0xC7FDFAFF), sheet = c(0xF5FDFBFF), field = c(0x6BD6CAF5), line = c(0x2432285A),
+            bar = c(0xFFFDFAFF), sheet = c(0xFFFDFBFF), field = c(0x6BD6CAF5), line = c(0x2432285A),
             text = c(0xFF2A2540), muted = c(0xFF5F5976), accent = c(0xFF6550B0), soft = c(0xFFDFD6F9), onSoft = c(0xFF271A60),
             page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFF3D29B))),
 
         // ---------------------------------------------------------------- dark: clear multi-hue gradients, lighter bars
         AppTheme("midnight", "Midnight Lilac", ThemeMode.DARK, listOf(c(0xFF1B2A5E), c(0xFF43307F), c(0xFF7E3A80)),
-            bar = c(0xCC685CB0), sheet = c(0xF53A3074), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
+            bar = c(0xFF5D51A3), sheet = c(0xFF3A3074), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
             text = c(0xFFF7F4FF), muted = c(0xFFDCD4F6), accent = c(0xFFFFB8E4), soft = c(0xFFA94E94), onSoft = Color.White,
             page = c(0xFF33304A), pageText = c(0xFFF0EDF9), stars = listOf(Color.White, c(0xFFFFC9EC))),
         AppTheme("deepsea", "Deep Sea", ThemeMode.DARK, listOf(c(0xFF0D2D5C), c(0xFF126E8C), c(0xFF1F9478)),
-            bar = c(0xCC2880A0), sheet = c(0xF5104668), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
+            bar = c(0xFF227494), sheet = c(0xFF104668), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
             text = c(0xFFF0FCFD), muted = c(0xFFC4EBEF), accent = c(0xFFA6F5DF), soft = c(0xFF4CC6B4), onSoft = c(0xFF04302B),
             page = c(0xFF233C4B), pageText = c(0xFFE6F2F5), stars = listOf(Color.White, c(0xFFBFFFF0))),
         AppTheme("plum", "Plum Dusk", ThemeMode.DARK, listOf(c(0xFF3C1E52), c(0xFF7D2C60), c(0xFFB35A4C)),
-            bar = c(0xCC964270), sheet = c(0xF556244C), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
+            bar = c(0xFF87406B), sheet = c(0xFF56244C), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
             text = c(0xFFFFF4F6), muted = c(0xFFF6D3DD), accent = c(0xFFFFD6A8), soft = c(0xFFF0A07E), onSoft = c(0xFF3D1408),
             page = c(0xFF3E2F3B), pageText = c(0xFFF5E9EE), stars = listOf(Color.White, c(0xFFFFDDBE))),
 
