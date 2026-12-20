@@ -144,7 +144,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun setPenButtonWheel(on: Boolean) { Prefs.setPenButtonWheel(context, on); view.penButtonWheel = on }
     var marginBadges by mutableStateOf(Prefs.marginBadges(context))
         private set
-    fun setMarginBadges(on: Boolean) { marginBadges = on; Prefs.setMarginBadges(context, on); view.marginBadges = on }
+    fun showMarginBadges(on: Boolean) { marginBadges = on; Prefs.setMarginBadges(context, on); view.marginBadges = on }
 
     /** Remember where we jump from, so a Back chip can return there. */
     private fun noteJump(to: Int) {

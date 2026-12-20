@@ -437,7 +437,7 @@ private fun ReaderMenu(
             if (ctrl.canCrop) {
                 DropdownMenuItem(text = { Text("Crop pages…") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.cropOpen = true })
             }
-            CheckItem("Note badges in the margin", ctrl.marginBadges) { ctrl.setMarginBadges(!ctrl.marginBadges) }
+            CheckItem("Note badges in the margin", ctrl.marginBadges) { ctrl.showMarginBadges(!ctrl.marginBadges) }
             var wheel by remember { mutableStateOf(Prefs.penButtonWheel(context)) }
             CheckItem("Pen button opens tool wheel", wheel) { wheel = !wheel; ctrl.setPenButtonWheel(wheel) }
             CheckItem("Draw with finger", ctrl.tools.fingerDraws) { ctrl.updateTools(ctrl.tools.copy(fingerDraws = !ctrl.tools.fingerDraws)) }
