@@ -251,6 +251,8 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         if (backPage != null && jumpTarget >= 0 && kotlin.math.abs(page - jumpTarget) > 2) dismissBack()
     }
 
+    override fun onLinkJump(page: Int) = noteJump(page)
+
     override fun onToolWheel(x: Float, y: Float) {
         wheelAt = androidx.compose.ui.geometry.Offset(x, y)
     }

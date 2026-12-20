@@ -162,6 +162,8 @@ class ReaderView(context: Context) : View(context) {
         fun onOverlayAnchor(rect: RectF?)
         /** The stylus side button was pressed (with "pen button opens the tool wheel" on), at view coordinates. */
         fun onToolWheel(x: Float, y: Float)
+        /** An internal link is about to move to [page]. */
+        fun onLinkJump(page: Int)
     }
 
     var listener: Listener? = null
@@ -1119,7 +1121,7 @@ class ReaderView(context: Context) : View(context) {
             scope?.launch {
                 val link = d.linkAt(page, px, py)
                 when {
-                    link?.first != null -> goToPage(link.first!!, animate = !continuous)
+                    link?.first != null -> { listener?.onLinkJump(link.first!!); goToPage(link.first!!, animate = !continuous) }
                     link?.second != null -> listener?.onExternalLink(link.second!!)
                     else -> zoneTap(x)
                 }
