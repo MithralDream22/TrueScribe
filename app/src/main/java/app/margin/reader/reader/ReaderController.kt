@@ -124,9 +124,44 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     val bookmarkedPages: Set<Int> get() = meta.bookmarks.map { it.page }.toSet()
     val isBookmarked get() = page in bookmarkedPages
 
+    // Tool wheel at the pen tip (view pixels); null = closed.
+    var wheelAt by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+
+    /** Notes and the page side by side. */
+    var notesWorkspace by mutableStateOf(false)
+
+    /** After a jump (link, outline, note, search, scrubber): where you were, for the Back chip. */
+    var backPage by mutableStateOf<Int?>(null)
+        private set
+    private var jumpTarget = -1
+
     init {
         view.tools = tools
+        view.penButtonWheel = Prefs.penButtonWheel(context)
+        view.marginBadges = Prefs.marginBadges(context)
     }
+
+    fun setPenButtonWheel(on: Boolean) { Prefs.setPenButtonWheel(context, on); view.penButtonWheel = on }
+    var marginBadges by mutableStateOf(Prefs.marginBadges(context))
+        private set
+    fun setMarginBadges(on: Boolean) { marginBadges = on; Prefs.setMarginBadges(context, on); view.marginBadges = on }
+
+    /** Remember where we jump from, so a Back chip can return there. */
+    private fun noteJump(to: Int) {
+        if (to < 0 || kotlin.math.abs(to - page) <= 1) return
+        backPage = page
+        jumpTarget = to
+    }
+
+    fun goBack() {
+        val b = backPage ?: return
+        val here = page
+        backPage = here
+        jumpTarget = b
+        view.goToPage(b, animate = false)
+    }
+
+    fun dismissBack() { backPage = null; jumpTarget = -1 }
 
     // ================================================================== lifecycle
 
@@ -210,7 +245,15 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     // ================================================================== ReaderView.Listener
 
-    override fun onPageChanged(page: Int) { this.page = page }
+    override fun onPageChanged(page: Int) {
+        this.page = page
+        // Reading on past the jump target retires the Back chip.
+        if (backPage != null && jumpTarget >= 0 && kotlin.math.abs(page - jumpTarget) > 2) dismissBack()
+    }
+
+    override fun onToolWheel(x: Float, y: Float) {
+        wheelAt = androidx.compose.ui.geometry.Offset(x, y)
+    }
 
     override fun onCenterTap() { chromeVisible = !chromeVisible }
 
@@ -288,7 +331,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         scope.launch { Library.saveMeta(entry.id, meta) }
     }
 
-    fun goTo(p: Int) = view.goToPage(p, animate = false)
+    fun goTo(p: Int) { noteJump(p); view.goToPage(p, animate = false) }
 
     /** EPUB only: re-flow at a new font size. Ink is kept per font size. */
     fun setFontSize(em: Float) {
@@ -407,6 +450,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     fun selectHit(index: Int) {
         val hit = searchResults.getOrNull(index) ?: return
+        noteJump(hit.page)
         activeHit = index
         view.setSearchHits(HashMap(hitsByPage), Pair(hit.page, hit.quads))
         view.focusHit(hit.page, hit.quads)
@@ -444,7 +488,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         }
     }
 
-    fun createHighlight(sel: TextSelection, color: Int, openNote: Boolean) {
+    fun createHighlight(sel: TextSelection, color: Int, openNote: Boolean, then: ((TextHighlight) -> Unit)? = null) {
         scope.launch {
             val mark = doc?.markForPage(sel.page) ?: -1L
             val h = TextHighlight(
@@ -465,6 +509,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
                 view.activeHighlightId = h.id
                 noteEditorFor = h.id
             }
+            then?.invoke(h)
         }
     }
 
@@ -507,6 +552,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     /** The "hyperlink" from the Notes view back into the document. */
     fun focusHighlight(id: String) {
         val h = highlights.firstOrNull { it.id == id } ?: return
+        noteJump(h.page)
         if (renderable(h)) {
             view.focusHighlight(h)
             activeHighlightId = h.id
@@ -536,25 +582,89 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     fun sortedHighlights(): List<TextHighlight> = highlights.sortedWith(compareBy({ it.page }, { it.top }))
 
+    /** Tag of a highlight: the name of the text-marker preset with its colour, if any. */
+    fun tagFor(h: TextHighlight): String =
+        tools.textPresets.firstOrNull { (it.color and 0xFFFFFF) == (h.color and 0xFFFFFF) }?.name?.takeIf { it.isNotBlank() } ?: ""
+
+    enum class NotesFormat(val label: String) { MARKDOWN("Markdown"), CSV("CSV (spreadsheet)"), ANKI("Anki flashcards") }
+
+    /** Exports notes as Markdown, CSV or an Anki import file (tab separated: passage, note, tags). */
+    fun exportNotes(list: List<TextHighlight>, format: NotesFormat) {
+        if (list.isEmpty()) return
+        if (format == NotesFormat.MARKDOWN) { shareText(markdownFor(list), "text/plain"); return }
+        fun csv(v: String) = "\"" + v.replace("\"", "\"\"") + "\""
+        fun tsv(v: String) = v.replace('\t', ' ').replace("\r", "").replace("\n", "<br>")
+        val body = when (format) {
+            NotesFormat.CSV -> buildString {
+                append("page,chapter,tag,passage,note,link\n")
+                for (h in list) {
+                    append(h.page + 1).append(',').append(csv(chapterFor(h.page)?.title ?: "")).append(',')
+                        .append(csv(tagFor(h))).append(',').append(csv(h.text)).append(',')
+                        .append(csv(h.note)).append(',').append(csv(linkFor(h))).append('\n')
+                }
+            }
+            else -> buildString {
+                append("#separator:tab\n#html:true\n#tags column:3\n")
+                val deck = entry.title.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(40)
+                for (h in list) {
+                    val front = tsv(h.text)
+                    val back = tsv(h.note.ifBlank { "" }) + "<br><small>${tsv(entry.title)} · p. ${h.page + 1}</small>"
+                    val tags = listOf(deck, tagFor(h).replace(' ', '_')).filter { it.isNotBlank() }.joinToString(" ")
+                    append(front).append('\t').append(back).append('\t').append(tags).append('\n')
+                }
+            }
+        }
+        val ext = if (format == NotesFormat.CSV) "csv" else "txt"
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val f = File(dir, entry.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60) + " notes." + ext)
+        f.writeText(body)
+        Export.share(context, f, if (format == NotesFormat.CSV) "text/csv" else "text/plain")
+    }
+
+    private fun shareText(text: String, mime: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_SUBJECT, "${entry.title} — notes")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Opens a dictionary or web definition for the selected word or phrase. */
+    fun define(text: String) {
+        view.clearSelection()
+        val q = text.trim().take(80)
+        val i = Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, "define $q").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { context.startActivity(i) } catch (_: Exception) {
+            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode("define $q"))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        }
+    }
+
+    /** Marks the selection (so the link has something to land on) and copies a truescribe:// link to it. */
+    fun copyLinkTo(sel: TextSelection) {
+        val existing = highlights.firstOrNull { h -> h.page == sel.page && h.text == sel.text }
+        if (existing != null) { copyText(linkFor(existing)); view.clearSelection(); return }
+        createHighlight(sel, tools.textColor, openNote = false) { h -> copyText(linkFor(h)) }
+    }
+
+    private fun markdownFor(list: List<TextHighlight>): String = buildString {
+        append("# ").append(entry.title).append(" — notes\n\n")
+        for (h in list) {
+            val chapter = chapterFor(h.page)?.title
+            append("> ").append(h.text).append("\n\n")
+            if (h.hasNote) append(h.note).append("\n\n")
+            val tag = tagFor(h)
+            append("[Page ${h.page + 1}${if (chapter != null) " · $chapter" else ""}](${linkFor(h)})")
+            if (tag.isNotBlank()) append("  `").append(tag).append('`')
+            append("\n\n---\n\n")
+        }
+    }
+
     /** All notes as Markdown, each with a truescribe:// link back to its passage. */
     fun shareNotes(onlyWithNotes: Boolean) {
         val list = sortedHighlights().filter { !onlyWithNotes || it.hasNote }
         if (list.isEmpty()) return
-        val md = buildString {
-            append("# ").append(entry.title).append(" — notes\n\n")
-            for (h in list) {
-                val chapter = chapterFor(h.page)?.title
-                append("> ").append(h.text).append("\n\n")
-                if (h.hasNote) append(h.note).append("\n\n")
-                append("[Page ${h.page + 1}${if (chapter != null) " · $chapter" else ""}](${linkFor(h)})\n\n---\n\n")
-            }
-        }
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "${entry.title} — notes")
-            putExtra(Intent.EXTRA_TEXT, md)
-        }
-        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        shareText(markdownFor(list), "text/plain")
     }
 
     /** EPUB: re-attach highlights made at another font size by finding their text again. */

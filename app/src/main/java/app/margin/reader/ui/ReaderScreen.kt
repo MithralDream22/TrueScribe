@@ -19,6 +19,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -161,7 +166,10 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
     BackHandler {
         when {
+            ctrl.wheelAt != null -> ctrl.wheelAt = null
+            ctrl.noteEditorFor != null -> ctrl.noteEditorFor = null
             ctrl.cropOpen -> ctrl.cropOpen = false
+            ctrl.notesWorkspace -> ctrl.notesWorkspace = false
             ctrl.panelOpen -> ctrl.panelOpen = false
             ctrl.selection != null -> ctrl.clearSelection()
             ctrl.activeHighlightId != null -> ctrl.dismissPopup()
@@ -185,45 +193,99 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
     val theme = LocalAppTheme.current
     var toolPanel by remember { mutableStateOf<ToolPanel?>(null) }
     var appearanceOpen by remember { mutableStateOf(false) }
+    var stripShown by remember { mutableStateOf(Prefs.toolStrip(context)) }
+    val toggleStrip = { stripShown = !stripShown; Prefs.setToolStrip(context, stripShown); toolPanel = null }
     // Page colour follows theme + the separate page-colour setting.
     LaunchedEffect(theme.id, Appearance.pageMode) { ctrl.setPageTint(pageTintFor(theme, Appearance.pageMode)) }
+
+    val menu: @Composable () -> Unit = {
+        ReaderMenu(
+            ctrl = ctrl,
+            onAppearance = { appearanceOpen = true },
+            onSaveAs = { saveAs.launch(Export.suggestedName(ctrl.entry)) },
+            onShareAnnotated = {
+                scope.launch {
+                    try { Export.share(context, ctrl.exportAnnotated(), "application/pdf") }
+                    catch (e: Throwable) { snackbar.showSnackbar(e.message ?: "Export failed") }
+                }
+            },
+            onShareOriginal = { scope.launch { Export.shareOriginal(context, ctrl.entry) } },
+        )
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         val settingsWide = maxWidth >= 600.dp
         val ready = !ctrl.loading && ctrl.error == null
         val docked = Appearance.toolbar == ToolbarStyle.DOCKED
+        val unified = docked && wide          // tablet: one bar with a tool strip
+        val thumb = docked && !wide           // phone: slim top bar, tools in the thumb zone
+        val density = LocalDensity.current
+        var topH by remember { mutableIntStateOf(0) }
+        var viewOrigin by remember { mutableStateOf(Offset.Zero) }
+        val panelDocked = wide && ctrl.panelOpen && !ctrl.cropOpen
+        val sheetOpen = ready && !unified && toolPanel != null
+        val scrubberShown = ctrl.chromeVisible && ready && !sheetOpen && !ctrl.notesWorkspace
         ThemedBackground(theme)
-        AndroidView(factory = { ctrl.view }, modifier = Modifier.fillMaxSize())
 
-        // ---------------- top: chrome, docked ribbon and its settings drawer
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-            AnimatedVisibility(
-                visible = ctrl.chromeVisible,
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut(),
-            ) {
-                TopChrome(
-                    ctrl = ctrl,
-                    onClose = onClose,
-                    onAppearance = { appearanceOpen = true },
-                    onSaveAs = { saveAs.launch(Export.suggestedName(ctrl.entry)) },
-                    onShareAnnotated = {
-                        scope.launch {
-                            try { Export.share(context, ctrl.exportAnnotated(), "application/pdf") }
-                            catch (e: Throwable) { snackbar.showSnackbar(e.message ?: "Export failed") }
-                        }
-                    },
-                    onShareOriginal = { scope.launch { Export.shareOriginal(context, ctrl.entry) } },
-                )
+        Row(Modifier.fillMaxSize()) {
+            if (panelDocked) {
+                SidePanel(ctrl, compact = false, docked = true,
+                    modifier = Modifier.width(360.dp).padding(top = with(density) { topH.toDp() }))
             }
-            if (ready && docked) {
-                DockedRibbon(
-                    ctrl,
-                    open = { toolPanel = it },
-                    onFloat = { toolPanel = null; Appearance.setToolbar(context, ToolbarStyle.FLOATING) },
-                    modifier = if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding(),
-                )
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AndroidView(
+                        factory = { ctrl.view },
+                        modifier = Modifier.fillMaxSize().onGloballyPositioned { viewOrigin = it.positionInRoot() },
+                    )
+                    // ---------------- bottom of the page: back chip, search navigator, settings sheet, thumb bar, scrubber
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (ready) BackChip(ctrl, Modifier.padding(bottom = 10.dp))
+                        if (ctrl.searchResults.isNotEmpty() && !(ctrl.panelOpen && !wide) && !sheetOpen) {
+                            SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (scrubberShown || thumb) Modifier else Modifier.navigationBarsPadding()))
+                        }
+                        AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                            toolPanel?.let { p ->
+                                ToolSettingsSheet(ctrl, p, wide = settingsWide, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
+                            }
+                        }
+                        if (thumb && ready && !sheetOpen && !ctrl.notesWorkspace) {
+                            ThumbBar(
+                                ctrl, stripShown = stripShown, onToggleStrip = toggleStrip, openSettings = { toolPanel = it },
+                                modifier = Modifier.padding(bottom = 10.dp).then(if (scrubberShown) Modifier else Modifier.navigationBarsPadding()),
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = scrubberShown,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut(),
+                        ) { SmartScrubber(ctrl) }
+                    }
+                }
+                if (ctrl.notesWorkspace && ready) NotesWorkspace(ctrl, Modifier.weight(1f))
+            }
+        }
+
+        // ---------------- top: one bar (tablet), slim bar (phone) or the classic bar (floating rail)
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+            Column(Modifier.onSizeChanged { topH = it.height }) {
+                when {
+                    unified -> {
+                        UnifiedBar(ctrl, onClose = onClose, onToggleStrip = toggleStrip, menu = menu)
+                        if (ready && stripShown) ToolStrip(ctrl, openSettings = { toolPanel = if (toolPanel == it) null else it })
+                    }
+                    else -> AnimatedVisibility(
+                        visible = ctrl.chromeVisible,
+                        enter = slideInVertically { -it } + fadeIn(),
+                        exit = slideOutVertically { -it } + fadeOut(),
+                    ) {
+                        if (thumb) PhoneTopBar(ctrl, onClose = onClose, menu = menu)
+                        else TopChrome(ctrl = ctrl, onClose = onClose, menu = menu)
+                    }
+                }
+            }
+            if (unified && ready) {
                 AnimatedVisibility(visible = toolPanel != null, enter = fadeIn() + slideInVertically { -it / 3 }, exit = fadeOut()) {
                     toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = settingsWide) { toolPanel = null } }
                 }
@@ -245,25 +307,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             )
         }
 
-        // ---------------- bottom: search navigator + page scrubber, or the floating settings sheet
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val sheetOpen = ready && !docked && toolPanel != null
-            if (ctrl.searchResults.isNotEmpty() && !ctrl.panelOpen && !sheetOpen) {
-                SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (ctrl.chromeVisible) Modifier else Modifier.navigationBarsPadding()))
-            }
-            AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-                toolPanel?.let { p ->
-                    ToolSettingsSheet(ctrl, p, wide = settingsWide, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
-                }
-            }
-            AnimatedVisibility(
-                visible = ctrl.chromeVisible && ready && !sheetOpen,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-            ) { PageScrubber(ctrl) }
-        }
-
-        // ---------------- navigation panel (left, reachable with the non-writing hand)
+        // ---------------- navigation panel as an overlay (phones, and the floating-rail layout's narrow screens)
         if (!wide) {
             AnimatedVisibility(ctrl.panelOpen, enter = fadeIn(), exit = fadeOut()) {
                 Box(
@@ -271,21 +315,21 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { ctrl.panelOpen = false },
                 )
             }
-        }
-        AnimatedVisibility(
-            visible = ctrl.panelOpen,
-            enter = slideInHorizontally { -it },
-            exit = slideOutHorizontally { -it },
-            modifier = Modifier.align(Alignment.CenterStart),
-        ) {
-            SidePanel(ctrl, compact = !wide, modifier = Modifier.width(if (wide) 380.dp else minOf(maxWidth * 0.9f, 420.dp)))
+            AnimatedVisibility(
+                visible = ctrl.panelOpen,
+                enter = slideInHorizontally { -it },
+                exit = slideOutHorizontally { -it },
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                SidePanel(ctrl, compact = true, modifier = Modifier.width(minOf(maxWidth * 0.9f, 420.dp)))
+            }
         }
 
-        // ---------------- text selection toolbar / highlight popup
-        val anchor = ctrl.overlayAnchor
-        if (anchor != null && !ctrl.panelOpen && ctrl.noteEditorFor == null && !ctrl.cropOpen) {
+        // ---------------- selection capsule / highlight popup / note composer
+        val anchor = ctrl.overlayAnchor?.translate(viewOrigin.x.roundToInt(), viewOrigin.y.roundToInt())
+        if (anchor != null && !(ctrl.panelOpen && !wide) && ctrl.noteEditorFor == null && !ctrl.cropOpen && ctrl.wheelAt == null) {
             if (ctrl.selection != null && ctrl.selectionFinal) {
-                SelectionToolbar(ctrl, anchor)
+                SelectionCapsule(ctrl, anchor) { scope.launch { snackbar.showSnackbar("Link to this passage copied") } }
             } else if (ctrl.selection == null && ctrl.activeHighlightId != null) {
                 HighlightPopup(ctrl, anchor) { removed ->
                     scope.launch {
@@ -295,7 +339,10 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                 }
             }
         }
-        ctrl.noteEditorFor?.let { NoteEditor(ctrl, it) }
+        ctrl.noteEditorFor?.let { NoteComposer(ctrl, it, anchor) }
+
+        // ---------------- tool wheel at the pen tip
+        ctrl.wheelAt?.let { at -> ToolWheel(ctrl, at + viewOrigin) { ctrl.wheelAt = null } }
 
         if (ctrl.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
         ctrl.error?.let { msg ->
@@ -320,7 +367,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             }
         }
 
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
     }
 
     if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
@@ -329,16 +376,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 // ====================================================================== top bar
 
 @Composable
-private fun TopChrome(
-    ctrl: ReaderController,
-    onClose: () -> Unit,
-    onAppearance: () -> Unit,
-    onSaveAs: () -> Unit,
-    onShareAnnotated: () -> Unit,
-    onShareOriginal: () -> Unit,
-) {
-    val context = LocalContext.current
-    var menu by remember { mutableStateOf(false) }
+private fun TopChrome(ctrl: ReaderController, onClose: () -> Unit, menu: @Composable () -> Unit) {
     val chapter = ctrl.chapterFor(ctrl.page)
     val theme = LocalAppTheme.current
     Surface(color = theme.bar, contentColor = theme.text) {
@@ -368,44 +406,62 @@ private fun TopChrome(
                     tint = if (ctrl.isBookmarked) MaterialTheme.colorScheme.secondary else LocalIconTint(),
                 )
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false); menu = false }
-                    CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
-                    CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
-                        Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
-                        menu = false
-                    }
-                    if (ctrl.canCrop) {
-                        DropdownMenuItem(text = { Text("Crop pages…") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.cropOpen = true })
-                    }
-                    CheckItem("Draw with finger", ctrl.tools.fingerDraws) { ctrl.updateTools(ctrl.tools.copy(fingerDraws = !ctrl.tools.fingerDraws)) }
-                    var vol by remember { mutableStateOf(Prefs.volumeKeys(context)) }
-                    CheckItem("Volume keys turn pages", vol) { vol = !vol; Prefs.setVolumeKeys(context, vol) }
-                    if (ctrl.entry.format == BookFormat.EPUB) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Text size  ${ctrl.meta.em.roundToInt()}") },
-                            onClick = {},
-                            trailingIcon = {
-                                Row {
-                                    IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em - 1f).coerceAtLeast(6f)) }) { Icon(Icons.Filled.KeyboardArrowDown, "Smaller text") }
-                                    IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em + 1f).coerceAtMost(24f)) }) { Icon(Icons.Filled.KeyboardArrowUp, "Larger text") }
-                                }
-                            },
-                        )
-                    }
-                    HorizontalDivider()
-                    if (ctrl.entry.format == BookFormat.PDF) {
-                        DropdownMenuItem(text = { Text("Save PDF with annotations…") }, onClick = { menu = false; onSaveAs() })
-                        DropdownMenuItem(text = { Text("Share PDF with annotations") }, onClick = { menu = false; onShareAnnotated() })
-                    }
-                    DropdownMenuItem(text = { Text("Share original file") }, onClick = { menu = false; onShareOriginal() })
-                }
+            menu()
+        }
+    }
+}
+
+/** The ⋮ menu, shared by all bar layouts. */
+@Composable
+private fun ReaderMenu(
+    ctrl: ReaderController,
+    onAppearance: () -> Unit,
+    onSaveAs: () -> Unit,
+    onShareAnnotated: () -> Unit,
+    onShareOriginal: () -> Unit,
+) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false); menu = false }
+            CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Notes beside the page") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
+            DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
+            CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
+                Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
+                menu = false
             }
+            if (ctrl.canCrop) {
+                DropdownMenuItem(text = { Text("Crop pages…") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.cropOpen = true })
+            }
+            CheckItem("Note badges in the margin", ctrl.marginBadges) { ctrl.setMarginBadges(!ctrl.marginBadges) }
+            var wheel by remember { mutableStateOf(Prefs.penButtonWheel(context)) }
+            CheckItem("Pen button opens tool wheel", wheel) { wheel = !wheel; ctrl.setPenButtonWheel(wheel) }
+            CheckItem("Draw with finger", ctrl.tools.fingerDraws) { ctrl.updateTools(ctrl.tools.copy(fingerDraws = !ctrl.tools.fingerDraws)) }
+            var vol by remember { mutableStateOf(Prefs.volumeKeys(context)) }
+            CheckItem("Volume keys turn pages", vol) { vol = !vol; Prefs.setVolumeKeys(context, vol) }
+            if (ctrl.entry.format == BookFormat.EPUB) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Text size  ${ctrl.meta.em.roundToInt()}") },
+                    onClick = {},
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em - 1f).coerceAtLeast(6f)) }) { Icon(Icons.Filled.KeyboardArrowDown, "Smaller text") }
+                            IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em + 1f).coerceAtMost(24f)) }) { Icon(Icons.Filled.KeyboardArrowUp, "Larger text") }
+                        }
+                    },
+                )
+            }
+            HorizontalDivider()
+            if (ctrl.entry.format == BookFormat.PDF) {
+                DropdownMenuItem(text = { Text("Save PDF with annotations…") }, onClick = { menu = false; onSaveAs() })
+                DropdownMenuItem(text = { Text("Share PDF with annotations") }, onClick = { menu = false; onShareAnnotated() })
+            }
+            DropdownMenuItem(text = { Text("Share original file") }, onClick = { menu = false; onShareOriginal() })
         }
     }
 }
@@ -452,27 +508,6 @@ private fun AnchoredPopup(anchor: IntRect, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SelectionToolbar(ctrl: ReaderController, anchor: IntRect) {
-    val sel = ctrl.selection ?: return
-    AnchoredPopup(anchor) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            ctrl.tools.textPresets.forEach { p ->
-                Box(
-                    Modifier.padding(4.dp).size(28.dp).background(Color(p.color), CircleShape)
-                        .border(1.dp, Color(0x33000000), CircleShape)
-                        .clickable { ctrl.createHighlight(sel, p.color, openNote = false) },
-                )
-            }
-            VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-            IconButton(onClick = { ctrl.createHighlight(sel, ctrl.tools.textColor, openNote = true) }) { Icon(Icons.Filled.Comment, "Highlight and add note") }
-            IconButton(onClick = { ctrl.copyText(sel.text); ctrl.clearSelection() }) { Icon(Icons.Filled.ContentCopy, "Copy") }
-            IconButton(onClick = { ctrl.searchFor(sel.text) }) { Icon(Icons.Filled.Search, "Search for this text") }
-            IconButton(onClick = { ctrl.clearSelection() }) { Icon(Icons.Filled.Close, "Cancel selection") }
-        }
-    }
-}
-
-@Composable
 private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (TextHighlight) -> Unit) {
     val h = ctrl.activeHighlight ?: return
     AnchoredPopup(anchor) {
@@ -499,70 +534,7 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
     }
 }
 
-@Composable
-private fun NoteEditor(ctrl: ReaderController, id: String) {
-    val h = ctrl.highlights.firstOrNull { it.id == id }
-    if (h == null) { ctrl.noteEditorFor = null; return }
-    var text by remember(id) { mutableStateOf(h.note) }
-    AlertDialog(
-        onDismissRequest = { ctrl.noteEditorFor = null },
-        title = { Text(if (h.hasNote) "Edit note" else "Add note") },
-        text = {
-            Column {
-                Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
-                    Text(
-                        h.text, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic,
-                        maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it },
-                    placeholder = { Text("Write a note…") }, minLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { ctrl.setHighlightNote(id, text); ctrl.noteEditorFor = null }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = { ctrl.noteEditorFor = null }) { Text("Cancel") } },
-    )
-}
-
 // ====================================================================== bottom
-
-@Composable
-private fun PageScrubber(ctrl: ReaderController) {
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val shownPage = dragging?.roundToInt() ?: ctrl.page
-    val chapter = ctrl.chapterFor(shownPage)
-    Surface(color = LocalAppTheme.current.bar, contentColor = LocalAppTheme.current.text) {
-        Column(Modifier.navigationBarsPadding().fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { ctrl.view.prevPage() }) { Icon(Icons.Filled.ChevronLeft, "Previous page") }
-                Slider(
-                    value = dragging ?: ctrl.page.toFloat(),
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = { dragging?.let { ctrl.goTo(it.roundToInt()) }; dragging = null },
-                    valueRange = 0f..maxOf(1, ctrl.pageCount - 1).toFloat(),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { ctrl.view.nextPage() }) { Icon(Icons.Filled.ChevronRight, "Next page") }
-            }
-            Text(
-                buildString {
-                    append("${shownPage + 1} / ${ctrl.pageCount}")
-                    if (chapter != null) append("  ·  ").append(chapter.title)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
 
 @Composable
 private fun SearchNavigator(ctrl: ReaderController, modifier: Modifier) {

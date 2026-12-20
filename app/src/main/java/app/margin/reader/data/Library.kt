@@ -36,6 +36,9 @@ data class BookEntry(
     val progress: Float get() = if (pageCount <= 1) 0f else lastPage.toFloat() / (pageCount - 1)
 }
 
+/** A user-made shelf, e.g. "Lectures" or "Papers". A file can be in several. */
+data class Shelf(val id: String, val name: String, val color: Int, val bookIds: Set<String>)
+
 data class Bookmark(
     val id: String,
     val mark: Long,          // MuPDF location bookmark; survives EPUB re-layout
@@ -109,6 +112,8 @@ object Library {
     private lateinit var root: File
     private val _books = MutableStateFlow<List<BookEntry>>(emptyList())
     val books: StateFlow<List<BookEntry>> = _books.asStateFlow()
+    private val _collections = MutableStateFlow<List<Shelf>>(emptyList())
+    val collections: StateFlow<List<Shelf>> = _collections.asStateFlow()
 
     const val EPUB_LAYOUT_WIDTH = 450f
 
@@ -116,6 +121,64 @@ object Library {
         root = context.filesDir
         listOf("books", "meta", "ink", "thumbs").forEach { File(root, it).mkdirs() }
         _books.value = readIndex()
+        _collections.value = readCollections()
+    }
+
+    // ------------------------------------------------------------------ collections
+
+    private val collectionsFile get() = File(root, "collections.json")
+
+    private fun readCollections(): List<Shelf> {
+        val f = collectionsFile
+        if (!f.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val ids = o.optJSONArray("books") ?: JSONArray()
+                Shelf(o.getString("id"), o.optString("name"), o.optInt("color"), (0 until ids.length()).map { ids.getString(it) }.toSet())
+            }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    private suspend fun mutateCollections(block: (List<Shelf>) -> List<Shelf>) {
+        var snapshot: List<Shelf> = emptyList()
+        _collections.update { block(it).also { n -> snapshot = n } }
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray()
+            snapshot.forEach { c ->
+                arr.put(JSONObject().apply {
+                    put("id", c.id); put("name", c.name); put("color", c.color)
+                    put("books", JSONArray().apply { c.bookIds.forEach { put(it) } })
+                })
+            }
+            val tmp = File(root, "collections.json.tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(collectionsFile)) { collectionsFile.delete(); tmp.renameTo(collectionsFile) }
+        }
+    }
+
+    suspend fun createCollection(name: String, color: Int, firstBook: String? = null): Shelf {
+        val c = Shelf(UUID.randomUUID().toString().take(12), name.trim().ifEmpty { "Collection" }, color, setOfNotNull(firstBook))
+        mutateCollections { it + c }
+        return c
+    }
+
+    suspend fun renameCollection(id: String, name: String) =
+        mutateCollections { list -> list.map { if (it.id == id) it.copy(name = name.trim().ifEmpty { it.name }) else it } }
+
+    suspend fun deleteCollection(id: String) = mutateCollections { list -> list.filterNot { it.id == id } }
+
+    suspend fun setInCollection(collectionId: String, bookId: String, inside: Boolean) = mutateCollections { list ->
+        list.map { if (it.id != collectionId) it else it.copy(bookIds = if (inside) it.bookIds + bookId else it.bookIds - bookId) }
+    }
+
+    /** Every text-marker highlight in the library, newest change first. */
+    suspend fun allHighlights(): List<Pair<BookEntry, TextHighlight>> = withContext(Dispatchers.IO) {
+        _books.value.flatMap { b ->
+            val f = notesFile(b.id)
+            if (!f.exists()) emptyList() else try { HighlightStore(f).load().map { b to it } } catch (e: Exception) { emptyList() }
+        }.sortedByDescending { it.second.updatedAt }
     }
 
     fun bookFile(e: BookEntry) = File(root, "books/${e.id}.${if (e.format == BookFormat.PDF) "pdf" else "epub"}")
@@ -189,6 +252,7 @@ object Library {
     suspend fun delete(id: String) {
         val e = get(id) ?: return
         mutate { list -> list.filterNot { it.id == id } }
+        if (_collections.value.any { id in it.bookIds }) mutateCollections { list -> list.map { it.copy(bookIds = it.bookIds - id) } }
         withContext(Dispatchers.IO) {
             bookFile(e).delete(); thumbFile(id).delete(); metaFile(id).delete(); notesFile(id).delete()
             File(root, "ink").listFiles()?.filter { it.name.startsWith(id) }?.forEach { it.delete() }

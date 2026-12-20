@@ -63,9 +63,9 @@ internal val MarkerColors = listOf(0xFFFFD54F, 0xFF9CE37D, 0xFFFF8FB1, 0xFF7FC8F
 /** Which settings panel is open: a preset of a colour tool, or the eraser/select info. */
 data class ToolPanel(val kind: ToolKind, val index: Int)
 
-private val ToolOrder = listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER, ToolKind.TEXT_MARKER, ToolKind.SELECT, ToolKind.ERASER)
+internal val ToolOrder = listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER, ToolKind.TEXT_MARKER, ToolKind.SELECT, ToolKind.ERASER)
 
-private fun iconFor(k: ToolKind): ImageVector = when (k) {
+internal fun iconFor(k: ToolKind): ImageVector = when (k) {
     ToolKind.PEN -> ToolIcons.Pen
     ToolKind.HIGHLIGHTER -> ToolIcons.Highlighter
     ToolKind.TEXT_MARKER -> ToolIcons.TextMarker
@@ -73,7 +73,7 @@ private fun iconFor(k: ToolKind): ImageVector = when (k) {
     ToolKind.ERASER -> ToolIcons.Eraser
 }
 
-private fun nameOf(k: ToolKind): String = when (k) {
+internal fun nameOf(k: ToolKind): String = when (k) {
     ToolKind.PEN -> "Pen"
     ToolKind.HIGHLIGHTER -> "Highlighter"
     ToolKind.TEXT_MARKER -> "Text marker"
@@ -346,10 +346,20 @@ private fun PresetSettings(ctrl: ReaderController, k: ToolKind, index: Int, twoC
                     Segmented(listOf("Freehand", "Straight across"), if (t.hlStraight) 1 else 0) { ctrl.updateTools(t.copy(hlStraight = it == 1)) }
                     Text("Straight highlights always run horizontally along the text line.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
                 }
-                else -> Text(
-                    "Drag the pen across text to mark it. Tap a mark to change its colour or attach a note — notes collect in the Notes tab. Works on text PDFs, OCR-processed scans and ebooks.",
-                    style = MaterialTheme.typography.bodySmall, color = theme.muted,
-                )
+                else -> {
+                    Text("Name (shown in Notes)", style = MaterialTheme.typography.titleSmall, color = theme.text)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = preset.name,
+                        onValueChange = { edit(preset.copy(name = it.take(24))) },
+                        singleLine = true,
+                        placeholder = { Text("e.g. Exam, Question, Definition") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Drag the pen across text to mark it. Tap a mark to change its colour or attach a note. The name tags the mark in Notes, so you can filter and export by it.",
+                        style = MaterialTheme.typography.bodySmall, color = theme.muted,
+                    )
+                }
             }
         }
     }
@@ -485,7 +495,7 @@ private fun PresetChip(p: Preset, k: ToolKind, selected: Boolean, onClick: () ->
 }
 
 @Composable
-private fun StraightToggle(ctrl: ReaderController) {
+internal fun StraightToggle(ctrl: ReaderController) {
     val theme = LocalAppTheme.current
     val t = ctrl.tools
     val isPen = t.tool == ToolKind.PEN

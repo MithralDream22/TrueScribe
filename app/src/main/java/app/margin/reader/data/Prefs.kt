@@ -7,14 +7,16 @@ import app.margin.reader.reader.ToolConfig
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("margin", Context.MODE_PRIVATE)
 
-    private fun encode(list: List<Preset>) = list.joinToString("|") { "${it.color},${it.width}" }
+    private fun encode(list: List<Preset>) =
+        list.joinToString("|") { "${it.color},${it.width}," + java.net.URLEncoder.encode(it.name, "UTF-8") }
 
     private fun decode(str: String?, fallback: List<Preset>): List<Preset> {
         if (str.isNullOrBlank()) return fallback
         return try {
-            val parsed = str.split("|").map { part ->
-                val (c, w) = part.split(",")
-                Preset(c.toInt(), w.toFloat())
+            val parsed = str.split("|").mapIndexed { i, part ->
+                val bits = part.split(",")
+                val name = bits.getOrNull(2)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: fallback.getOrNull(i)?.name ?: ""
+                Preset(bits[0].toInt(), bits[1].toFloat(), name)
             }
             if (parsed.size == fallback.size) parsed else fallback
         } catch (e: Exception) { fallback }
@@ -49,6 +51,15 @@ object Prefs {
             .apply()
     }
 
+
+    fun penButtonWheel(c: Context) = sp(c).getBoolean("penButtonWheel", false)
+    fun setPenButtonWheel(c: Context, v: Boolean) = sp(c).edit().putBoolean("penButtonWheel", v).apply()
+
+    fun marginBadges(c: Context) = sp(c).getBoolean("marginBadges", true)
+    fun setMarginBadges(c: Context, v: Boolean) = sp(c).edit().putBoolean("marginBadges", v).apply()
+
+    fun toolStrip(c: Context) = sp(c).getBoolean("toolStrip", true)
+    fun setToolStrip(c: Context, v: Boolean) = sp(c).edit().putBoolean("toolStrip", v).apply()
 
     fun volumeKeys(c: Context) = sp(c).getBoolean("volumeKeys", true)
     fun setVolumeKeys(c: Context, v: Boolean) = sp(c).edit().putBoolean("volumeKeys", v).apply()

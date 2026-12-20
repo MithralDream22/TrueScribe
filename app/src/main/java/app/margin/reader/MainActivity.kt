@@ -148,6 +148,7 @@ private fun App(incoming: SnapshotStateList<Uri>, noteLink: MutableState<NoteLin
             importing = importing,
             onImport = { import(it, openAfter = false) },
             onOpen = { openId = it.id },
+            onOpenNote = { book, hid -> focusHighlight = null; openId = book.id; focusHighlight = hid },
             snackbar = snackbar,
         )
     }

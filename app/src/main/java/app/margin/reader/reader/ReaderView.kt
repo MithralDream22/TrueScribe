@@ -44,8 +44,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** A tool preset: colour plus thickness in page points (thickness unused by the text marker). */
-data class Preset(val color: Int, val width: Float)
+/**
+ * A tool preset: colour plus thickness in page points (thickness unused by the text marker).
+ * Text-marker presets carry a name ("Exam", "Question"…) that tags their highlights in Notes.
+ */
+data class Preset(val color: Int, val width: Float, val name: String = "")
 
 /** Everything the toolbar controls. Each colour tool has three global, editable presets. */
 data class ToolConfig(
@@ -104,7 +107,7 @@ data class ToolConfig(
     companion object {
         val DEFAULT_PEN = listOf(Preset(0xFF1B1B1F.toInt(), 1.5f), Preset(0xFF1F4FA8.toInt(), 1.5f), Preset(0xFFC62828.toInt(), 2.5f))
         val DEFAULT_HL = listOf(Preset(0xFFFFD54F.toInt(), 11f), Preset(0xFF9CE37D.toInt(), 11f), Preset(0xFFFF8FB1.toInt(), 11f))
-        val DEFAULT_TEXT = listOf(Preset(0xFFFFD54F.toInt(), 0f), Preset(0xFF9CE37D.toInt(), 0f), Preset(0xFF7FC8F8.toInt(), 0f))
+        val DEFAULT_TEXT = listOf(Preset(0xFFFFD54F.toInt(), 0f, "Important"), Preset(0xFF9CE37D.toInt(), 0f, "Key idea"), Preset(0xFF7FC8F8.toInt(), 0f, "Question"))
     }
 }
 
@@ -157,6 +160,8 @@ class ReaderView(context: Context) : View(context) {
         fun onHighlightTapped(id: String?)
         /** Screen rect to anchor the selection toolbar or highlight popup to; null hides it. */
         fun onOverlayAnchor(rect: RectF?)
+        /** The stylus side button was pressed (with "pen button opens the tool wheel" on), at view coordinates. */
+        fun onToolWheel(x: Float, y: Float)
     }
 
     var listener: Listener? = null
@@ -197,6 +202,18 @@ class ReaderView(context: Context) : View(context) {
 
     var activeHighlightId: String? = null
         set(value) { field = value; invalidate(); reportAnchor() }
+
+    /** Show a small badge in the page margin next to every highlight that has a note. */
+    var marginBadges = true
+        set(value) { field = value; invalidate() }
+
+    /** The stylus side button opens the tool wheel instead of erasing. */
+    var penButtonWheel = false
+
+    private val badgeHits = ArrayList<Pair<RectF, String>>()
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val badgeShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
+    private val badgeIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2230.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
 
     private var searchHits: Map<Int, List<FloatArray>> = emptyMap()
     private var activeHit: Pair<Int, List<FloatArray>>? = null
@@ -599,6 +616,7 @@ class ReaderView(context: Context) : View(context) {
         wanted = want
 
         bitmapPaint.colorFilter = tintFilter
+        badgeHits.clear()
         placeholderPaint.color = pageTint?.bg ?: Color.WHITE
         pageOutlinePaint.strokeWidth = density
 
@@ -626,11 +644,52 @@ class ReaderView(context: Context) : View(context) {
             canvas.restore()
 
             if (i in bookmarkedPages) drawRibbon(canvas, sr)
+            if (marginBadges) drawMarginBadges(canvas, i, sr)
             selection?.takeIf { it.page == i }?.let { drawHandles(canvas, it) }
         }
         for (i in want) if (i !in vis) requestBase(i)
 
         if (erasing && eraserX >= 0) canvas.drawCircle(eraserX, eraserY, eraserRadiusPx, eraserPaint)
+    }
+
+    /** Note badges sit in the margin beside their passage: outside the page if there is room, else on its right edge. */
+    private fun drawMarginBadges(canvas: Canvas, page: Int, sr: RectF) {
+        val list = textHighlights[page]?.filter { it.hasNote } ?: return
+        if (list.isEmpty()) return
+        val r = 13 * density
+        val cx = if (width - sr.right >= 2 * r + 10 * density) sr.right + r + 6 * density else sr.right - r - 6 * density
+        val m = pageMatrix(page, tmpMatrix)
+        val pts = FloatArray(2)
+        var lastY = -Float.MAX_VALUE
+        for (h in list.sortedBy { it.top }) {
+            val q = h.quads.firstOrNull() ?: continue
+            pts[0] = q[0]; pts[1] = (q[1] + q[5]) / 2f
+            m.mapPoints(pts)
+            val cy = max(pts[1], lastY + 2 * r + 4 * density)
+            lastY = cy
+            if (cy < -r || cy > height + r) continue
+            badgePaint.color = displayColor(h.color) or 0xFF000000.toInt()
+            canvas.drawCircle(cx, cy + 1.5f * density, r, badgeShadow)
+            canvas.drawCircle(cx, cy, r, badgePaint)
+            canvas.drawRect(cx - r, cy, cx, cy + r, badgePaint)   // teardrop corner points at the text
+            badgeIcon.strokeWidth = 1.8f * density
+            val k = 5 * density
+            canvas.drawLine(cx - k, cy + k * 0.6f, cx + k * 0.6f, cy - k, badgeIcon)
+            canvas.drawLine(cx - k, cy + k * 0.6f, cx - k * 0.7f, cy + k, badgeIcon)
+            badgeHits += RectF(cx - r - 4 * density, cy - r - 4 * density, cx + r + 4 * density, cy + r + 4 * density) to h.id
+        }
+    }
+
+    private fun badgeAt(x: Float, y: Float): String? = badgeHits.lastOrNull { it.first.contains(x, y) }?.second
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (penButtonWheel && event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS && isStylus(event.getToolType(0)) &&
+            (event.actionButton and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+        ) {
+            listener?.onToolWheel(event.x, event.y)
+            return true
+        }
+        return super.onGenericMotionEvent(event)
     }
 
     private fun drawRibbon(canvas: Canvas, sr: RectF) {
@@ -789,9 +848,12 @@ class ReaderView(context: Context) : View(context) {
                             stopMotion()
                             val x = e.getX(idx); val y = e.getY(idx)
                             val handle = handleAt(x, y)
-                            val eraserLike = type == MotionEvent.TOOL_TYPE_ERASER ||
-                                (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+                            val buttonHeld = (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+                            val eraserLike = type == MotionEvent.TOOL_TYPE_ERASER || (buttonHeld && !penButtonWheel)
+                            val badge = if (handle == 0) badgeAt(x, y) else null
                             when {
+                                badge != null -> { if (selection != null) clearSelection(); activateHighlight(badge) }
+                                buttonHeld && penButtonWheel && type != MotionEvent.TOOL_TYPE_ERASER -> listener?.onToolWheel(x, y)
                                 handle != 0 -> beginHandleDrag(id, handle, stylus = true)
                                 !eraserLike && (tools.tool == ToolKind.TEXT_MARKER || tools.tool == ToolKind.SELECT) ->
                                     beginStylusSelect(id, x, y)
@@ -1046,6 +1108,7 @@ class ReaderView(context: Context) : View(context) {
     private fun singleTap(x: Float, y: Float) {
         // A tap dismisses a selection or popup first; tapping a highlight opens its popup.
         if (selection != null) { clearSelection(); return }
+        badgeAt(x, y)?.let { activateHighlight(it); return }
         val hit = highlightAt(x, y)
         if (hit != null) { activateHighlight(hit.id); return }
         if (activeHighlightId != null) { activateHighlight(null); return }
@@ -1088,7 +1151,7 @@ class ReaderView(context: Context) : View(context) {
         if (!finger && Build.VERSION.SDK_INT >= 30) requestUnbufferedDispatch(e)
 
         val eraserEnd = e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER
-        val button = (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+        val button = !penButtonWheel && (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
         erasing = eraserEnd || button || tools.tool == ToolKind.ERASER
         if (erasing) {
             ink?.beginGroup()

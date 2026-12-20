@@ -100,8 +100,36 @@ import kotlinx.coroutines.delay
  * One panel for everything navigational: contents, bookmarks, full-text search and page thumbnails.
  * It opens from the left so the non-writing hand can drive it while the pen stays on the page.
  */
+private fun tabIcon(tab: PanelTab) = when (tab) {
+    PanelTab.CONTENTS -> Icons.Filled.List
+    PanelTab.BOOKMARKS -> Icons.Filled.Bookmark
+    PanelTab.NOTES -> Icons.Filled.Comment
+    PanelTab.SEARCH -> Icons.Filled.Search
+    PanelTab.PAGES -> Icons.Filled.GridView
+}
+
+private fun tabLabel(tab: PanelTab) = when (tab) {
+    PanelTab.CONTENTS -> "Contents"
+    PanelTab.BOOKMARKS -> "Marks"
+    PanelTab.NOTES -> "Notes"
+    PanelTab.SEARCH -> "Search"
+    PanelTab.PAGES -> "Pages"
+}
+
 @Composable
-fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
+private fun TabContent(ctrl: ReaderController, afterNavigate: () -> Unit) {
+    when (ctrl.panelTab) {
+        PanelTab.CONTENTS -> ContentsTab(ctrl, afterNavigate)
+        PanelTab.BOOKMARKS -> BookmarksTab(ctrl, afterNavigate)
+        PanelTab.NOTES -> NotesTab(ctrl, afterNavigate)
+        PanelTab.SEARCH -> SearchTab(ctrl, afterNavigate)
+        PanelTab.PAGES -> PagesTab(ctrl, afterNavigate)
+    }
+}
+
+@Composable
+fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier, docked: Boolean = false) {
+    if (docked) { DockedSidePanel(ctrl, modifier); return }
     val afterNavigate: () -> Unit = { if (compact) ctrl.panelOpen = false }
     Surface(modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
@@ -115,40 +143,46 @@ fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier) {
                     Tab(
                         selected = ctrl.panelTab == tab,
                         onClick = { ctrl.panelTab = tab },
-                        icon = {
-                            Icon(
-                                when (tab) {
-                                    PanelTab.CONTENTS -> Icons.Filled.List
-                                    PanelTab.BOOKMARKS -> Icons.Filled.Bookmark
-                                    PanelTab.NOTES -> Icons.Filled.Comment
-                                    PanelTab.SEARCH -> Icons.Filled.Search
-                                    PanelTab.PAGES -> Icons.Filled.GridView
-                                }, null,
-                            )
-                        },
-                        text = {
-                            Text(
-                                when (tab) {
-                                    PanelTab.CONTENTS -> "Contents"
-                                    PanelTab.BOOKMARKS -> "Marks"
-                                    PanelTab.NOTES -> "Notes"
-                                    PanelTab.SEARCH -> "Search"
-                                    PanelTab.PAGES -> "Pages"
-                                }, maxLines = 1,
-                            )
-                        },
+                        icon = { Icon(tabIcon(tab), null) },
+                        text = { Text(tabLabel(tab), maxLines = 1) },
                     )
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (ctrl.panelTab) {
-                    PanelTab.CONTENTS -> ContentsTab(ctrl, afterNavigate)
-                    PanelTab.BOOKMARKS -> BookmarksTab(ctrl, afterNavigate)
-                    PanelTab.NOTES -> NotesTab(ctrl, afterNavigate)
-                    PanelTab.SEARCH -> SearchTab(ctrl, afterNavigate)
-                    PanelTab.PAGES -> PagesTab(ctrl, afterNavigate)
+            Box(Modifier.weight(1f).fillMaxWidth()) { TabContent(ctrl, afterNavigate) }
+        }
+    }
+}
+
+/**
+ * Tablet: the panel sits beside the page and pushes it aside instead of covering it, with its
+ * sections in a slim rail. It stays open while you read and write.
+ */
+@Composable
+private fun DockedSidePanel(ctrl: ReaderController, modifier: Modifier) {
+    val theme = LocalAppTheme.current
+    Surface(modifier.fillMaxHeight(), color = theme.sheet, contentColor = theme.text) {
+        Row(Modifier.navigationBarsPadding()) {
+            Column(
+                Modifier.width(68.dp).fillMaxHeight().background(theme.field).padding(top = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PanelTab.entries.forEach { tab ->
+                    val on = ctrl.panelTab == tab
+                    Column(
+                        Modifier.size(width = 56.dp, height = 58.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (on) theme.accent else Color.Transparent)
+                            .clickable { ctrl.panelTab = tab },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(tabIcon(tab), null, Modifier.size(22.dp), tint = if (on) theme.onAccent else theme.muted)
+                        Text(tabLabel(tab), style = MaterialTheme.typography.labelSmall, color = if (on) theme.onAccent else theme.muted, maxLines = 1)
+                    }
                 }
             }
+            Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(ctrl) {} }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(theme.line))
         }
     }
 }
@@ -307,6 +341,7 @@ private fun NotesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = !onlyNotes, onClick = { onlyNotes = false }, label = { Text("All highlights  ${all.size}") })
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { ctrl.notesWorkspace = true; ctrl.panelOpen = false }, enabled = all.isNotEmpty()) { Text("Beside page") }
             IconButton(onClick = { ctrl.shareNotes(onlyNotes) }, enabled = list.isNotEmpty()) {
                 Icon(Icons.Filled.Share, "Share notes with links")
             }

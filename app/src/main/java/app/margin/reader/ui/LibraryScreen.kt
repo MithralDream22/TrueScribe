@@ -94,199 +94,196 @@ import app.margin.reader.data.BookFormat
 import app.margin.reader.data.Export
 import app.margin.reader.data.Library
 import app.margin.reader.data.Prefs
+import app.margin.reader.data.Shelf
+import app.margin.reader.data.TextHighlight
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-enum class LibraryFilter(val label: String) { RECENT("Recent"), FAVORITES("Favorites"), ANNOTATED("Annotated"), ALL("All files") }
 enum class LibrarySort(val label: String) { RECENT("Last opened"), ADDED("Date added"), TITLE("Title") }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+private val ShelfColors = listOf(0xFF7FC8F8, 0xFFFFB74D, 0xFFC5A3FF, 0xFF9CE37D, 0xFFFF8FB1, 0xFF80CBC4).map { it.toInt() }
+
+private const val HOME = "home"
+private const val FAVS = "favorites"
+private const val ANNOTATED = "annotated"
+private const val ALL = "all"
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     importing: Boolean,
     onImport: (List<android.net.Uri>) -> Unit,
     onOpen: (BookEntry) -> Unit,
+    onOpenNote: (BookEntry, String) -> Unit,
     snackbar: SnackbarHostState,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val books by Library.books.collectAsState()
-    var filter by rememberSaveable { mutableStateOf(LibraryFilter.RECENT) }
+    val shelves by Library.collections.collectAsState()
+    var filter by rememberSaveable { mutableStateOf(HOME) }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.valueOf(Prefs.librarySort(context))) }
     var grid by rememberSaveable { mutableStateOf(Prefs.libraryGrid(context)) }
     var query by rememberSaveable { mutableStateOf("") }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<BookEntry?>(null) }
     var deleteTarget by remember { mutableStateOf<BookEntry?>(null) }
+    var shelfTarget by remember { mutableStateOf<BookEntry?>(null) }
+    var newShelf by remember { mutableStateOf(false) }
+    var editShelf by remember { mutableStateOf<Shelf?>(null) }
     var appearanceOpen by remember { mutableStateOf(false) }
     val theme = LocalAppTheme.current
+
+    val notes by produceState(emptyList<Pair<BookEntry, TextHighlight>>(), books) { value = Library.allHighlights() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) onImport(uris)
     }
     fun pick() = picker.launch(arrayOf("application/pdf", "application/epub+zip"))
 
-    // If "Recent" would be empty (fresh install), show everything instead.
-    val effectiveFilter = if (filter == LibraryFilter.RECENT && books.none { it.lastOpenedAt > 0 }) LibraryFilter.ALL else filter
+    val shelf = shelves.firstOrNull { "shelf:" + it.id == filter }
+    if (filter.startsWith("shelf:") && shelf == null) filter = HOME
+    val searching = query.isNotBlank()
     val shown = books
         .filter {
-            when (effectiveFilter) {
-                LibraryFilter.RECENT -> it.lastOpenedAt > 0
-                LibraryFilter.FAVORITES -> it.favorite
-                LibraryFilter.ANNOTATED -> it.annotated
-                LibraryFilter.ALL -> true
-            }
-        }
-        .filter { query.isBlank() || it.title.contains(query, true) || it.fileName.contains(query, true) }
-        .let { list ->
             when {
-                effectiveFilter == LibraryFilter.RECENT -> list.sortedByDescending { it.lastOpenedAt }
-                sort == LibrarySort.TITLE -> list.sortedBy { it.title.lowercase() }
-                sort == LibrarySort.ADDED -> list.sortedByDescending { it.addedAt }
-                else -> list.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+                searching -> it.title.contains(query, true) || it.fileName.contains(query, true)
+                filter == FAVS -> it.favorite
+                filter == ANNOTATED -> it.annotated
+                shelf != null -> it.id in shelf.bookIds
+                else -> true
             }
         }
+        .let { list ->
+            when (sort) {
+                LibrarySort.TITLE -> list.sortedBy { it.title.lowercase() }
+                LibrarySort.ADDED -> list.sortedByDescending { it.addedAt }
+                LibrarySort.RECENT -> list.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+            }
+        }
+    val matchingNotes = if (searching) notes.filter { (_, h) -> h.text.contains(query, true) || h.note.contains(query, true) }.take(30) else emptyList()
+
+    val itemActions: @Composable (BookEntry, () -> Unit) -> Unit = { book, dismiss ->
+        BookMenu(
+            book = book,
+            onFavorite = { scope.launch { Library.setFavorite(book.id, !book.favorite) }; dismiss() },
+            onShelves = { shelfTarget = book; dismiss() },
+            onRename = { renameTarget = book; dismiss() },
+            onShare = { scope.launch { Export.shareOriginal(context, book) }; dismiss() },
+            onExport = {
+                dismiss()
+                scope.launch {
+                    try { Export.share(context, Export.annotatedPdf(context, book), "application/pdf") }
+                    catch (e: Throwable) { snackbar.showSnackbar(e.message ?: "Export failed") }
+                }
+            },
+            onDelete = { deleteTarget = book; dismiss() },
+        )
+    }
+    val fav: (BookEntry) -> Unit = { b -> scope.launch { Library.setFavorite(b.id, !b.favorite) } }
 
     Box(Modifier.fillMaxSize()) {
-    ThemedBackground(theme)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (searchOpen) {
-                        TextField(
-                            value = query, onValueChange = { query = it },
-                            placeholder = { Text("Search your files") }, singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else Text("TrueScribe", fontWeight = FontWeight.SemiBold)
-                },
-                actions = {
-                    IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
-                        Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Search files")
+        ThemedBackground(theme)
+        Column(Modifier.fillMaxSize()) {
+            // ---------------- top: one search for titles and notes
+            Surface(color = theme.bar, contentColor = theme.text) {
+                Row(Modifier.statusBarsPadding().fillMaxWidth().height(68.dp).padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("TrueScribe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(12.dp))
+                    Row(
+                        Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(theme.field).padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = theme.muted)
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) Text("Search titles and notes", color = theme.muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            BasicTextField(
+                                value = query, onValueChange = { query = it }, singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = theme.text),
+                                cursorBrush = SolidColor(theme.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.Close, "Clear search", Modifier.size(18.dp)) }
                     }
                     Box {
                         IconButton(onClick = { sortMenu = true }) { Icon(Icons.Filled.Sort, "Sort") }
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                            LibrarySort.entries.forEach { s ->
+                            LibrarySort.entries.forEach { srt ->
                                 DropdownMenuItem(
-                                    text = { Text(s.label, fontWeight = if (s == sort) FontWeight.Bold else null) },
-                                    onClick = { sort = s; Prefs.setLibrarySort(context, s.name); sortMenu = false },
+                                    text = { Text(srt.label, fontWeight = if (srt == sort) FontWeight.Bold else null) },
+                                    onClick = { sort = srt; Prefs.setLibrarySort(context, srt.name); sortMenu = false },
                                 )
                             }
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text(if (grid) "Show as list" else "Show as grid") }, onClick = { grid = !grid; Prefs.setLibraryGrid(context, grid); sortMenu = false })
                         }
                     }
-                    IconButton(onClick = { grid = !grid; Prefs.setLibraryGrid(context, grid) }) {
-                        Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, if (grid) "List view" else "Grid view")
-                    }
                     IconButton(onClick = { appearanceOpen = true }) { Icon(Icons.Filled.Palette, "Appearance and themes") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = theme.bar, titleContentColor = theme.text,
-                    actionIconContentColor = theme.text, navigationIconContentColor = theme.text,
-                ),
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { pick() },
-                icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text("Open file") },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = Color.Transparent,
-        contentColor = theme.text,
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LibraryFilter.entries.forEach { f ->
-                    val count = when (f) {
-                        LibraryFilter.RECENT -> books.count { it.lastOpenedAt > 0 }
-                        LibraryFilter.FAVORITES -> books.count { it.favorite }
-                        LibraryFilter.ANNOTATED -> books.count { it.annotated }
-                        LibraryFilter.ALL -> books.size
+                }
+            }
+            // ---------------- collections and filters
+            if (!searching) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ShelfChip("Home", null, filter == HOME) { filter = HOME }
+                    ShelfChip("All files · ${books.size}", null, filter == ALL) { filter = ALL }
+                    ShelfChip("★ Favorites · ${books.count { it.favorite }}", null, filter == FAVS) { filter = FAVS }
+                    ShelfChip("✎ Annotated · ${books.count { it.annotated }}", null, filter == ANNOTATED) { filter = ANNOTATED }
+                    shelves.forEach { sh ->
+                        ShelfChip("${sh.name} · ${sh.bookIds.count { id -> books.any { it.id == id } }}", Color(sh.color), filter == "shelf:" + sh.id,
+                            onLongClick = { editShelf = sh }) { filter = "shelf:" + sh.id }
                     }
-                    FilterChip(
-                        selected = filter == f,
-                        onClick = { filter = f },
-                        label = { Text(if (count > 0) "${f.label}  $count" else f.label) },
-                        leadingIcon = {
-                            Icon(
-                                when (f) {
-                                    LibraryFilter.RECENT -> Icons.Filled.History
-                                    LibraryFilter.FAVORITES -> Icons.Filled.Star
-                                    LibraryFilter.ANNOTATED -> Icons.Filled.Draw
-                                    LibraryFilter.ALL -> Icons.Filled.LibraryBooks
-                                }, null, Modifier.size(18.dp),
-                            )
-                        },
-                    )
+                    ShelfChip("+ New collection", null, false, dashed = true) { newShelf = true }
                 }
             }
             if (importing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
 
-            if (shown.isEmpty()) {
-                EmptyState(filter = effectiveFilter, hasBooks = books.isNotEmpty(), searching = query.isNotBlank(), onOpen = { pick() })
-            } else {
-                val itemActions: @Composable (BookEntry, () -> Unit) -> Unit = { book, dismiss ->
-                    BookMenu(
-                        book = book,
-                        onFavorite = { scope.launch { Library.setFavorite(book.id, !book.favorite) }; dismiss() },
-                        onRename = { renameTarget = book; dismiss() },
-                        onShare = { scope.launch { Export.shareOriginal(context, book) }; dismiss() },
-                        onExport = {
-                            dismiss()
-                            scope.launch {
-                                try {
-                                    val f = Export.annotatedPdf(context, book)
-                                    Export.share(context, f, "application/pdf")
-                                } catch (e: Throwable) {
-                                    snackbar.showSnackbar(e.message ?: "Export failed")
-                                }
-                            }
-                        },
-                        onDelete = { deleteTarget = book; dismiss() },
-                    )
-                }
-                if (grid) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(150.dp),
-                        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        items(shown, key = { it.id }) { book ->
-                            BookCard(book, onOpen = { onOpen(book) },
-                                onToggleFavorite = { scope.launch { Library.setFavorite(book.id, !book.favorite) } },
-                                menu = itemActions)
-                        }
-                    }
-                } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                        items(shown, key = { it.id }) { book ->
-                            BookRow(book, onOpen = { onOpen(book) },
-                                onToggleFavorite = { scope.launch { Library.setFavorite(book.id, !book.favorite) } },
-                                menu = itemActions)
-                            HorizontalDivider(Modifier.padding(start = 88.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
+            when {
+                books.isEmpty() -> EmptyState(hasBooks = false, message = "", onOpen = { pick() })
+                filter == HOME && !searching -> HomeView(books, notes, itemActions, fav, onOpen, onOpenNote)
+                shown.isEmpty() && matchingNotes.isEmpty() -> EmptyState(
+                    hasBooks = true,
+                    message = when {
+                        searching -> "No titles or notes match “$query”."
+                        filter == FAVS -> "Tap the star on any file to keep it here."
+                        filter == ANNOTATED -> "Files you write or highlight in show up here."
+                        shelf != null -> "This collection is empty. Use a file's ⋮ menu → Collections to add it."
+                        else -> "Nothing here yet."
+                    },
+                    onOpen = { pick() },
+                )
+                else -> FileGrid(shown, grid, matchingNotes, itemActions, fav, onOpen, onOpenNote)
             }
         }
-    }
-
+        ExtendedFloatingActionButton(
+            onClick = { pick() },
+            icon = { Icon(Icons.Filled.Add, null) },
+            text = { Text("Open file") },
+            containerColor = theme.accent, contentColor = theme.onAccent,
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+        )
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp))
     }
     if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
 
@@ -309,26 +306,272 @@ fun LibraryScreen(
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
         )
     }
+    shelfTarget?.let { book ->
+        var name by remember(book.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { shelfTarget = null },
+            title = { Text("Collections") },
+            text = {
+                Column {
+                    if (shelves.isEmpty()) Text("No collections yet. Make one below.", style = MaterialTheme.typography.bodyMedium)
+                    shelves.forEach { sh ->
+                        val inside = book.id in sh.bookIds
+                        Row(Modifier.fillMaxWidth().clickable { scope.launch { Library.setInCollection(sh.id, book.id, !inside) } }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = inside, onCheckedChange = { scope.launch { Library.setInCollection(sh.id, book.id, it) } })
+                            Box(Modifier.size(10.dp).background(Color(sh.color), CircleShape))
+                            Spacer(Modifier.width(8.dp))
+                            Text(sh.name)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("New collection") }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) scope.launch { Library.createCollection(name, ShelfColors[shelves.size % ShelfColors.size], book.id) }
+                    shelfTarget = null
+                }) { Text(if (name.isNotBlank()) "Create and add" else "Done") }
+            },
+        )
+    }
+    if (newShelf) {
+        var name by remember { mutableStateOf("") }
+        var color by remember { mutableStateOf(ShelfColors[shelves.size % ShelfColors.size]) }
+        AlertDialog(
+            onDismissRequest = { newShelf = false },
+            title = { Text("New collection") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("e.g. Lectures, Papers") }, modifier = Modifier.fillMaxWidth())
+                    ColorRow(ShelfColors, color) { color = it }
+                    Text("Add files from their ⋮ menu → Collections.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { val c = Library.createCollection(name, color); filter = "shelf:" + c.id }
+                    newShelf = false
+                }, enabled = name.isNotBlank()) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { newShelf = false }) { Text("Cancel") } },
+        )
+    }
+    editShelf?.let { sh ->
+        var name by remember(sh.id) { mutableStateOf(sh.name) }
+        AlertDialog(
+            onDismissRequest = { editShelf = null },
+            title = { Text("Collection") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = { scope.launch { Library.renameCollection(sh.id, name) }; editShelf = null }) { Text("Save") } },
+            dismissButton = {
+                TextButton(onClick = { scope.launch { Library.deleteCollection(sh.id) }; if (filter == "shelf:" + sh.id) filter = HOME; editShelf = null }) {
+                    Text("Delete collection")
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShelfChip(label: String, dot: Color?, on: Boolean, dashed: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Row(
+        Modifier.height(40.dp).clip(RoundedCornerShape(20.dp))
+            .background(if (on) theme.soft else if (dashed) Color.Transparent else theme.sheet)
+            .border(1.dp, if (on) Color.Transparent else theme.line, RoundedCornerShape(20.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) "Rename or delete" else null)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) { Box(Modifier.size(10.dp).background(dot, CircleShape)); Spacer(Modifier.width(6.dp)) }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) theme.onSoft else if (dashed) theme.muted else theme.text,
+            fontWeight = if (on) FontWeight.SemiBold else null)
+    }
+}
+
+// ====================================================================== home
+
+@Composable
+private fun HomeView(
+    books: List<BookEntry>,
+    notes: List<Pair<BookEntry, TextHighlight>>,
+    menu: @Composable (BookEntry, () -> Unit) -> Unit,
+    onFavorite: (BookEntry) -> Unit,
+    onOpen: (BookEntry) -> Unit,
+    onOpenNote: (BookEntry, String) -> Unit,
+) {
+    val theme = LocalAppTheme.current
+    val recents = books.filter { it.lastOpenedAt > 0 }.sortedByDescending { it.lastOpenedAt }
+    val favorites = books.filter { it.favorite }.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+    val rest = if (favorites.isEmpty()) books.sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) } else favorites
+    val withNotes = notes.filter { it.second.hasNote }.take(8)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(140.dp),
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (recents.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Continue reading") }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    val hero = recents.first()
+                    val lastNote = notes.firstOrNull { it.first.id == hero.id && it.second.hasNote }?.second
+                    if (wide) {
+                        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            HeroCard(hero, lastNote, Modifier.weight(2f).fillMaxHeight()) { onOpen(hero) }
+                            if (recents.size > 1) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                recents.drop(1).take(2).forEach { b -> MiniCard(b, Modifier.fillMaxWidth().weight(1f)) { onOpen(b) } }
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HeroCard(hero, lastNote, Modifier.fillMaxWidth()) { onOpen(hero) }
+                            recents.drop(1).take(2).forEach { b -> MiniCard(b, Modifier.fillMaxWidth()) { onOpen(b) } }
+                        }
+                    }
+                }
+            }
+            if (withNotes.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Recent notes") }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        withNotes.forEach { (b, h) -> NoteTile(b, h, Modifier.width(250.dp)) { onOpenNote(b, h.id) } }
+                    }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    SectionTitle(if (favorites.isEmpty()) "Your files" else "Favorites", Modifier.weight(1f))
+                    Text(if (favorites.isEmpty()) "Star a file to pin it here" else "Sorted by last opened",
+                        style = MaterialTheme.typography.bodySmall, color = theme.muted)
+                }
+            }
+            items(rest, key = { it.id }) { book -> BookCard(book, onOpen = { onOpen(book) }, onToggleFavorite = { onFavorite(book) }, menu = menu) }
+        }
+    }
 }
 
 @Composable
-private fun EmptyState(filter: LibraryFilter, hasBooks: Boolean, searching: Boolean, onOpen: () -> Unit) {
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.text, modifier = modifier)
+}
+
+@Composable
+private fun HeroCard(book: BookEntry, lastNote: TextHighlight?, modifier: Modifier, onOpen: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Surface(modifier.clickable(onClick = onOpen), shape = RoundedCornerShape(20.dp), color = theme.sheet, contentColor = theme.text, shadowElevation = 3.dp) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Cover(book, Modifier.width(104.dp).aspectRatio(0.72f).shadow(3.dp, RoundedCornerShape(6.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(book.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (book.pageCount > 0) Text("Page ${book.lastPage + 1} of ${book.pageCount}", style = MaterialTheme.typography.bodySmall, color = theme.muted)
+                ProgressLine(book.progress)
+                if (lastNote != null) {
+                    Text("Last note", style = MaterialTheme.typography.labelSmall, color = theme.muted, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.height(IntrinsicSize.Min)) {
+                        Box(Modifier.width(3.dp).fillMaxHeight().background(Color(lastNote.color), RoundedCornerShape(2.dp)))
+                        Text(lastNote.note, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.clip(RoundedCornerShape(20.dp)).background(theme.accent).clickable(onClick = onOpen).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    Text(if (book.lastPage > 0) "Resume on page ${book.lastPage + 1}" else "Open", color = theme.onAccent,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniCard(book: BookEntry, modifier: Modifier, onOpen: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Surface(modifier.clickable(onClick = onOpen), shape = RoundedCornerShape(18.dp), color = theme.sheet, contentColor = theme.text) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(book.title + if (book.format == BookFormat.EPUB) " · EPUB" else "", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle(book), style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            ProgressLine(book.progress)
+        }
+    }
+}
+
+@Composable
+private fun ProgressLine(p: Float) {
+    val theme = LocalAppTheme.current
+    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(theme.line)) {
+        Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(5.dp).clip(RoundedCornerShape(3.dp)).background(theme.accent))
+    }
+}
+
+@Composable
+private fun NoteTile(book: BookEntry, h: TextHighlight, modifier: Modifier, onOpen: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Surface(modifier.clickable(onClick = onOpen), shape = RoundedCornerShape(16.dp), color = theme.sheet, contentColor = theme.text) {
+        Row(Modifier.height(IntrinsicSize.Min).padding(12.dp)) {
+            Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
+            Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("“${h.text}”", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${book.title} · p. ${h.page + 1}", style = MaterialTheme.typography.labelSmall, color = theme.accent, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileGrid(
+    shown: List<BookEntry>,
+    grid: Boolean,
+    matchingNotes: List<Pair<BookEntry, TextHighlight>>,
+    menu: @Composable (BookEntry, () -> Unit) -> Unit,
+    onFavorite: (BookEntry) -> Unit,
+    onOpen: (BookEntry) -> Unit,
+    onOpenNote: (BookEntry, String) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = if (grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (grid) 20.dp else 4.dp),
+    ) {
+        if (matchingNotes.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Notes · ${matchingNotes.size}") }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    matchingNotes.forEach { (b, h) -> NoteTile(b, h, Modifier.width(250.dp)) { onOpenNote(b, h.id) } }
+                }
+            }
+            if (shown.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Files · ${shown.size}") }
+        }
+        items(shown, key = { it.id }) { book ->
+            if (grid) BookCard(book, onOpen = { onOpen(book) }, onToggleFavorite = { onFavorite(book) }, menu = menu)
+            else BookRow(book, onOpen = { onOpen(book) }, onToggleFavorite = { onFavorite(book) }, menu = menu)
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(hasBooks: Boolean, message: String, onOpen: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Filled.LibraryBooks, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
+        Icon(Icons.Filled.LibraryBooks, null, Modifier.size(56.dp), tint = LocalAppTheme.current.muted)
         Spacer(Modifier.height(16.dp))
-        val msg = when {
-            searching -> "No files match your search."
-            !hasBooks -> "Open a PDF or EPUB to start your library.\nFiles are copied into the app so they open instantly."
-            filter == LibraryFilter.FAVORITES -> "Tap the star on any file to keep it here."
-            filter == LibraryFilter.ANNOTATED -> "Files you write or highlight in show up here."
-            else -> "Nothing here yet."
-        }
-        Text(msg, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(
+            if (!hasBooks) "Open a PDF or EPUB to start your library.\nFiles are copied into the app so they open instantly." else message,
+            style = MaterialTheme.typography.bodyLarge, color = LocalAppTheme.current.muted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         if (!hasBooks) {
             Spacer(Modifier.height(16.dp))
             TextButton(onClick = onOpen) { Text("Open file") }
@@ -435,6 +678,7 @@ private fun subtitle(b: BookEntry): String {
 private fun BookMenu(
     book: BookEntry,
     onFavorite: () -> Unit,
+    onShelves: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onExport: () -> Unit,
@@ -445,6 +689,7 @@ private fun BookMenu(
         leadingIcon = { Icon(if (book.favorite) Icons.Filled.StarBorder else Icons.Filled.Star, null) },
         onClick = onFavorite,
     )
+    DropdownMenuItem(text = { Text("Collections…") }, leadingIcon = { Icon(Icons.Filled.LibraryBooks, null) }, onClick = onShelves)
     DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = onRename)
     DropdownMenuItem(text = { Text("Share original file") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = onShare)
     if (book.format == BookFormat.PDF && book.annotated) {
