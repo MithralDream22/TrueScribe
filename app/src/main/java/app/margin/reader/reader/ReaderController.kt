@@ -585,8 +585,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun sortedHighlights(): List<TextHighlight> = highlights.sortedWith(compareBy({ it.page }, { it.top }))
 
     /** Tag of a highlight: the name of the text-marker preset with its colour, if any. */
-    fun tagFor(h: TextHighlight): String =
-        tools.textPresets.firstOrNull { (it.color and 0xFFFFFF) == (h.color and 0xFFFFFF) }?.name?.takeIf { it.isNotBlank() } ?: ""
+    fun tagFor(h: TextHighlight): String = app.margin.reader.data.Categories.nameFor(h.color)
 
     enum class NotesFormat(val label: String) { MARKDOWN("Markdown"), CSV("CSV (spreadsheet)"), ANKI("Anki flashcards") }
 

@@ -106,8 +106,8 @@ data class ToolConfig(
 
     companion object {
         val DEFAULT_PEN = listOf(Preset(0xFF1B1B1F.toInt(), 1.5f), Preset(0xFF1F4FA8.toInt(), 1.5f), Preset(0xFFC62828.toInt(), 2.5f))
-        val DEFAULT_HL = listOf(Preset(0xFFFFD54F.toInt(), 11f), Preset(0xFF9CE37D.toInt(), 11f), Preset(0xFFFF8FB1.toInt(), 11f))
-        val DEFAULT_TEXT = listOf(Preset(0xFFFFD54F.toInt(), 0f, "Important"), Preset(0xFF9CE37D.toInt(), 0f, "Key idea"), Preset(0xFF7FC8F8.toInt(), 0f, "Question"))
+        val DEFAULT_HL = listOf(Preset(0xFFFFCC00.toInt(), 11f), Preset(0xFF34C759.toInt(), 11f), Preset(0xFFFF2D55.toInt(), 11f))
+        val DEFAULT_TEXT = listOf(Preset(0xFFFFCC00.toInt(), 0f), Preset(0xFF34C759.toInt(), 0f), Preset(0xFF0A84FF.toInt(), 0f))
     }
 }
 
@@ -734,7 +734,7 @@ class ReaderView(context: Context) : View(context) {
     private fun drawHighlighter(canvas: Canvas, s: Stroke) {
         val path = s.path ?: InkGeometry.highlighterPath(s).also { s.path = it }
         hlPaint.color = displayColor(s.color)
-        hlPaint.alpha = 150
+        hlPaint.alpha = Color.alpha(s.color) * 150 / 255   // the preset's opacity; 100 % looks like a real highlighter
         hlPaint.strokeWidth = s.width
         canvas.drawPath(path, hlPaint)
     }

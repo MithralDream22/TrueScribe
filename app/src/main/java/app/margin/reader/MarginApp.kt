@@ -11,6 +11,7 @@ class MarginApp : Application() {
         super.onCreate()
         Library.init(this)
         app.margin.reader.ui.Appearance.init(this)
+        app.margin.reader.data.Categories.init(this)
     }
 
     companion object {

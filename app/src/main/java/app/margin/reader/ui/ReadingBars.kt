@@ -313,7 +313,7 @@ private fun PresetPill(p: Preset, k: ToolKind, selected: Boolean, labelled: Bool
     val theme = LocalAppTheme.current
     val label = when {
         !labelled -> null
-        k == ToolKind.TEXT_MARKER -> p.name.ifBlank { null }
+        k == ToolKind.TEXT_MARKER -> app.margin.reader.data.Categories.nameFor(p.color).ifBlank { null }
         k == ToolKind.PEN -> "%.1f".format(p.width)
         else -> null
     }
@@ -321,7 +321,7 @@ private fun PresetPill(p: Preset, k: ToolKind, selected: Boolean, labelled: Bool
         Modifier.height(40.dp).clip(RoundedCornerShape(20.dp))
             .background(if (selected) theme.soft else Color.Transparent)
             .border(1.dp, if (selected) Color.Transparent else theme.line, RoundedCornerShape(20.dp))
-            .semantics { contentDescription = "${nameOf(k)} preset" + (p.name.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""); this.selected = selected }
+            .semantics { contentDescription = "${nameOf(k)} preset" + (app.margin.reader.data.Categories.nameFor(p.color).takeIf { k == ToolKind.TEXT_MARKER && it.isNotBlank() }?.let { ", $it" } ?: ""); this.selected = selected }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Edit preset")
             .padding(start = 8.dp, end = if (label != null) 12.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -353,30 +353,26 @@ fun PhoneTopBar(ctrl: ReaderController, onClose: () -> Unit, menu: @Composable (
     }
 }
 
-/** Tools in the thumb zone, with the tool strip as a second pill above them. */
+/** Phones: the tools sit in their own row at the top, under the title bar. */
 @Composable
-fun ThumbBar(ctrl: ReaderController, stripShown: Boolean, onToggleStrip: () -> Unit, openSettings: (ToolPanel) -> Unit, modifier: Modifier = Modifier) {
+fun PhoneToolRow(ctrl: ReaderController, onToggleStrip: () -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalAppTheme.current
-    Column(modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (stripShown) {
-            Surface(shape = RoundedCornerShape(26.dp), color = theme.sheet, contentColor = theme.text, shadowElevation = 6.dp) {
-                Row(
-                    Modifier.fillMaxWidth().height(52.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) { StripItems(ctrl, openSettings, showHints = false) }
+    Surface(modifier.fillMaxWidth(), color = theme.bar, contentColor = theme.text) {
+        Row(
+            Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            PanelButton(ctrl)
+            Row(
+                Modifier.clip(RoundedCornerShape(24.dp)).background(theme.soft).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                ToolOrder.forEach { k -> ToolPill(ctrl, k, ctrl.tools.tool == k, Modifier.size(width = 42.dp, height = 40.dp)) { pickTool(ctrl, k, onToggleStrip) } }
             }
-        }
-        Surface(shape = RoundedCornerShape(32.dp), color = theme.bar, contentColor = theme.text, shadowElevation = 8.dp) {
-            Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceAround) {
-                PanelButton(ctrl)
-                Box(Modifier.width(1.dp).height(28.dp).background(theme.line))
-                ToolOrder.forEach { k ->
-                    ToolPill(ctrl, k, ctrl.tools.tool == k, Modifier.size(46.dp)) { pickTool(ctrl, k, onToggleStrip) }
-                }
-                Box(Modifier.width(1.dp).height(28.dp).background(theme.line))
-                IconButton(onClick = { ctrl.undo() }, enabled = ctrl.canUndo) { Icon(Icons.Filled.Undo, "Undo") }
+            Row {
+                IconButton(onClick = { ctrl.undo() }, enabled = ctrl.canUndo, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Undo, "Undo") }
+                IconButton(onClick = { ctrl.redo() }, enabled = ctrl.canRedo, modifier = Modifier.size(42.dp)) { Icon(Icons.Filled.Redo, "Redo") }
             }
         }
     }
@@ -589,7 +585,7 @@ fun ToolWheel(ctrl: ReaderController, at: Offset, onDismiss: () -> Unit) {
                     Box(
                         Modifier.offset((px - 22).dp, (py - 22).dp).size(44.dp).clip(CircleShape).background(Color.White)
                             .border(if (on) 3.dp else 1.dp, if (on) theme.accent else Color(0x22000000), CircleShape)
-                            .semantics { contentDescription = "${nameOf(t.tool)} preset ${i + 1}" + (p.name.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") }
+                            .semantics { contentDescription = "${nameOf(t.tool)} preset ${i + 1}" }
                             .clickable(role = Role.Button) { ctrl.updateTools(t.selectPreset(t.tool, i)); onDismiss() },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -616,7 +612,7 @@ fun SelectionCapsule(ctrl: ReaderController, anchor: IntRect, onLinkCopied: () -
                 ctrl.tools.textPresets.forEach { p ->
                     Box(
                         Modifier.size(40.dp).clip(CircleShape)
-                            .semantics { contentDescription = "Highlight" + (p.name.takeIf { it.isNotBlank() }?.let { " as $it" } ?: "") }
+                            .semantics { contentDescription = "Highlight" + (app.margin.reader.data.Categories.nameFor(p.color).takeIf { it.isNotBlank() }?.let { " as $it" } ?: "") }
                             .clickable(role = Role.Button) { ctrl.createHighlight(sel, p.color, openNote = false) },
                         contentAlignment = Alignment.Center,
                     ) { Box(Modifier.size(24.dp).background(Color(p.color), CircleShape)) }
@@ -736,7 +732,8 @@ fun NotesWorkspace(ctrl: ReaderController, modifier: Modifier = Modifier) {
     var onlyNotes by remember { mutableStateOf(false) }
     var exportMenu by remember { mutableStateOf(false) }
     val all = ctrl.sortedHighlights()
-    val tags = ctrl.tools.textPresets.mapNotNull { p -> p.name.takeIf { it.isNotBlank() }?.let { it to p.color } }.distinctBy { it.first }
+    val tags = app.margin.reader.data.Categories.list.map { it.name to it.color }.distinctBy { it.first }
+    var editCats by remember { mutableStateOf(false) }
     val list = all.filter { h ->
         (!onlyNotes || h.hasNote) && when (filter) { null -> true; else -> ctrl.tagFor(h) == filter }
     }
@@ -763,7 +760,9 @@ fun NotesWorkspace(ctrl: ReaderController, modifier: Modifier = Modifier) {
                 tags.forEach { (name, color) -> TagChip(name, Color(color), filter == name) { filter = if (filter == name) null else name } }
                 if (all.any { ctrl.tagFor(it).isBlank() }) TagChip("Untagged", null, filter == "") { filter = if (filter == "") null else "" }
                 TagChip("With notes", null, onlyNotes) { onlyNotes = !onlyNotes }
+                TagChip("Edit categories…", null, false) { editCats = true }
             }
+            if (editCats) CategoryEditor { editCats = false }
             if (list.isEmpty()) {
                 Text(
                     if (all.isEmpty()) "Mark text with the text marker, or select it and pick a colour. Marks and their notes collect here."

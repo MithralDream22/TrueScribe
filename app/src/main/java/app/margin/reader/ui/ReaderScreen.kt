@@ -1,5 +1,10 @@
 package app.margin.reader.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.draw.clip
+import app.margin.reader.data.Palette
+import app.margin.reader.data.Categories
 import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -219,12 +224,12 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         val ready = !ctrl.loading && ctrl.error == null
         val docked = Appearance.toolbar == ToolbarStyle.DOCKED
         val unified = docked && wide          // tablet: one bar with a tool strip
-        val thumb = docked && !wide           // phone: slim top bar, tools in the thumb zone
+        val compact = docked && !wide         // phone: slim title bar with a tool row under it
         val density = LocalDensity.current
         var topH by remember { mutableIntStateOf(0) }
         var viewOrigin by remember { mutableStateOf(Offset.Zero) }
         val panelDocked = wide && ctrl.panelOpen && !ctrl.cropOpen
-        val sheetOpen = ready && !unified && toolPanel != null
+        val sheetOpen = ready && !docked && toolPanel != null
         val scrubberShown = ctrl.chromeVisible && ready && !sheetOpen && !ctrl.notesWorkspace
         ThemedBackground(theme)
 
@@ -243,18 +248,12 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (ready) BackChip(ctrl, Modifier.padding(bottom = 10.dp))
                         if (ctrl.searchResults.isNotEmpty() && !(ctrl.panelOpen && !wide) && !sheetOpen) {
-                            SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (scrubberShown || thumb) Modifier else Modifier.navigationBarsPadding()))
+                            SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (scrubberShown) Modifier else Modifier.navigationBarsPadding()))
                         }
                         AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                             toolPanel?.let { p ->
                                 ToolSettingsSheet(ctrl, p, wide = settingsWide, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
                             }
-                        }
-                        if (thumb && ready && !sheetOpen && !ctrl.notesWorkspace) {
-                            ThumbBar(
-                                ctrl, stripShown = stripShown, onToggleStrip = toggleStrip, openSettings = { toolPanel = it },
-                                modifier = Modifier.padding(bottom = 10.dp).then(if (scrubberShown) Modifier else Modifier.navigationBarsPadding()),
-                            )
                         }
                         AnimatedVisibility(
                             visible = scrubberShown,
@@ -275,17 +274,26 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                         UnifiedBar(ctrl, onClose = onClose, onToggleStrip = toggleStrip, menu = menu)
                         if (ready && stripShown) ToolStrip(ctrl, openSettings = { toolPanel = if (toolPanel == it) null else it })
                     }
+                    compact -> {
+                        AnimatedVisibility(
+                            visible = ctrl.chromeVisible,
+                            enter = slideInVertically { -it } + fadeIn(),
+                            exit = slideOutVertically { -it } + fadeOut(),
+                        ) { PhoneTopBar(ctrl, onClose = onClose, menu = menu) }
+                        if (ready) {
+                            PhoneToolRow(ctrl, onToggleStrip = toggleStrip,
+                                modifier = if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding())
+                            if (stripShown) ToolStrip(ctrl, openSettings = { toolPanel = if (toolPanel == it) null else it })
+                        }
+                    }
                     else -> AnimatedVisibility(
                         visible = ctrl.chromeVisible,
                         enter = slideInVertically { -it } + fadeIn(),
                         exit = slideOutVertically { -it } + fadeOut(),
-                    ) {
-                        if (thumb) PhoneTopBar(ctrl, onClose = onClose, menu = menu)
-                        else TopChrome(ctrl = ctrl, onClose = onClose, menu = menu)
-                    }
+                    ) { TopChrome(ctrl = ctrl, onClose = onClose, menu = menu) }
                 }
             }
-            if (unified && ready) {
+            if (docked && ready) {
                 AnimatedVisibility(visible = toolPanel != null, enter = fadeIn() + slideInVertically { -it / 3 }, exit = fadeOut()) {
                     toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = settingsWide) { toolPanel = null } }
                 }
@@ -512,8 +520,31 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
     val h = ctrl.activeHighlight ?: return
     AnchoredPopup(anchor) {
         Column(Modifier.widthIn(max = 340.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
-            val colors = (ctrl.tools.textPresets.map { it.color } + MarkerColors).distinctBy { it and 0xFFFFFF }.take(8)
-            ColorRow(colors, h.color, size = 28) { ctrl.setHighlightColor(h.id, it) }
+            var editCats by remember { mutableStateOf(false) }
+            val theme = LocalAppTheme.current
+            Text("Category", style = MaterialTheme.typography.labelMedium, color = theme.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Categories.list.forEach { c ->
+                    val on = Palette.sameColour(c.color, h.color)
+                    Row(
+                        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(if (on) theme.soft else Color.Transparent)
+                            .border(1.dp, if (on) Color.Transparent else theme.line, RoundedCornerShape(18.dp))
+                            .clickable { ctrl.setHighlightColor(h.id, c.color) }.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(12.dp).background(Color(c.color), CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text(c.name, style = MaterialTheme.typography.labelLarge, color = if (on) theme.onSoft else theme.text, maxLines = 1)
+                    }
+                }
+                ctrl.tools.textPresets.map { it.color }.filter { Categories.forColour(it) == null }.distinctBy { it and 0xFFFFFF }.forEach { c ->
+                    val on = Palette.sameColour(c, h.color)
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(Color(c)).border(if (on) 3.dp else 1.dp, if (on) theme.accent else Color(0x33000000), CircleShape)
+                        .semantics { contentDescription = "Colour without category" }.clickable { ctrl.setHighlightColor(h.id, c) })
+                }
+                TextButton(onClick = { editCats = true }) { Text("Edit…") }
+            }
+            if (editCats) CategoryEditor { editCats = false }
             if (h.hasNote) {
                 Text(
                     h.note, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,

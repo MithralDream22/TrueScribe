@@ -9,6 +9,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,8 +59,8 @@ import app.margin.reader.reader.Preset
 import app.margin.reader.reader.ReaderController
 import kotlin.math.roundToInt
 
-internal val PenColors = listOf(0xFF1B1B1F, 0xFF1F4FA8, 0xFFC62828, 0xFF2E7D32, 0xFF6A1B9A, 0xFFE65100, 0xFF00838F, 0xFF757575).map { it.toInt() }
-internal val MarkerColors = listOf(0xFFFFD54F, 0xFF9CE37D, 0xFFFF8FB1, 0xFF7FC8F8, 0xFFFFB74D, 0xFFC5A3FF, 0xFF80CBC4, 0xFFB0BEC5).map { it.toInt() }
+internal val PenColors = app.margin.reader.data.Palette.page1
+internal val MarkerColors = app.margin.reader.data.Palette.page1.filter { it != 0xFF1B1B1F.toInt() }
 
 /** Which settings panel is open: a preset of a colour tool, or the eraser/select info. */
 data class ToolPanel(val kind: ToolKind, val index: Int)
@@ -149,18 +151,18 @@ fun DockedRibbon(ctrl: ReaderController, open: (ToolPanel?) -> Unit, onFloat: ()
     }
 }
 
-/** Settings drop down under the docked ribbon as a full-width drawer. */
+/** Settings open as a card under the bar. */
 @Composable
 fun ToolSettingsDrawer(ctrl: ReaderController, panel: ToolPanel, wide: Boolean, onClose: () -> Unit) {
     val theme = LocalAppTheme.current
-    Surface(Modifier.fillMaxWidth(), color = theme.sheet, contentColor = theme.text, shadowElevation = 8.dp) {
-        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp)) {
-            ToolSettingsContent(ctrl, panel, twoColumns = wide, onDone = onClose)
-            Box(
-                Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp).size(width = 64.dp, height = 20.dp)
-                    .clickable(onClickLabel = "Close settings", role = Role.Button, onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) { Box(Modifier.size(width = 40.dp, height = 4.dp).background(theme.line, RoundedCornerShape(2.dp))) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.TopCenter) {
+        Surface(
+            Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp), color = theme.sheet, contentColor = theme.text, shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                ToolSettingsContent(ctrl, panel, twoColumns = wide, onDone = onClose)
+            }
         }
     }
 }
@@ -237,140 +239,19 @@ private fun PresetFan(ctrl: ReaderController, k: ToolKind, presets: List<Preset>
     }
 }
 
-/** In floating mode, settings open as a bottom sheet so they never cover the page you're marking from the side. */
+/** In floating mode, settings open as a card at the bottom, so they never cover the page you're marking from the side. */
 @Composable
 fun ToolSettingsSheet(ctrl: ReaderController, panel: ToolPanel, wide: Boolean, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalAppTheme.current
-    Surface(
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = theme.sheet, contentColor = theme.text, shadowElevation = 12.dp,
-    ) {
-        Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 18.dp)) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).size(width = 40.dp, height = 4.dp).background(theme.line, RoundedCornerShape(2.dp)))
-            ToolSettingsContent(ctrl, panel, twoColumns = wide, onDone = onClose)
-        }
-    }
-}
-
-// ====================================================================== shared settings content
-
-@Composable
-fun ToolSettingsContent(ctrl: ReaderController, panel: ToolPanel, twoColumns: Boolean, onDone: () -> Unit) {
-    val theme = LocalAppTheme.current
-    val t = ctrl.tools
-    val k = panel.kind
-    val presets = t.presets(k)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (presets != null) "${nameOf(k)} · preset ${panel.index + 1}" else nameOf(k),
-                    style = MaterialTheme.typography.titleMedium, color = theme.text,
-                )
-                Text(
-                    when (k) {
-                        ToolKind.ERASER -> "Removes whole pen and highlighter strokes"
-                        ToolKind.SELECT -> "Select text to copy, search, mark or annotate"
-                        else -> "Shared by all your documents"
-                    },
-                    style = MaterialTheme.typography.bodySmall, color = theme.muted,
-                )
-            }
-            Button(onClick = onDone, colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = theme.onAccent)) { Text("Done") }
-        }
-        when {
-            presets != null -> PresetSettings(ctrl, k, panel.index.coerceIn(0, presets.lastIndex), twoColumns)
-            k == ToolKind.ERASER -> {
-                Text(
-                    "Text marks are removed from their own menu. You can also erase without switching tools: hold the pen's side button, or use the eraser end of the stylus.",
-                    style = MaterialTheme.typography.bodyMedium, color = theme.muted,
-                )
-                TextButton(onClick = { ctrl.clearPage(); onDone() }, enabled = ctrl.hasInkOnPage()) { Text("Clear this page") }
-            }
-            else -> Text(
-                "Drag the pen across text to select it, then copy, search, highlight or add a note. With your finger, long-press a word and drag. Pull the blue handles to adjust.",
-                style = MaterialTheme.typography.bodyMedium, color = theme.muted,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PresetSettings(ctrl: ReaderController, k: ToolKind, index: Int, twoColumns: Boolean) {
-    val theme = LocalAppTheme.current
-    val t = ctrl.tools
-    val presets = t.presets(k) ?: return
-    val preset = presets[index]
-    fun edit(p: Preset) = ctrl.updateTools(t.editPreset(k, index, p))
-
-    val left: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                presets.forEachIndexed { i, p ->
-                    val on = i == index
-                    Column(
-                        Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White)
-                            .border(if (on) 2.dp else 1.dp, if (on) theme.accent else theme.line, RoundedCornerShape(12.dp))
-                            .semantics { contentDescription = "Preset ${i + 1}"; selected = on }
-                            .clickable(role = Role.Tab) { ctrl.updateTools(t.selectPreset(k, i)) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        StrokeSample(p, k, Modifier.size(width = 56.dp, height = 16.dp))
-                        Text("${i + 1}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4A4740))
-                    }
-                }
-            }
-            Box(
-                Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).border(1.dp, theme.line, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) { StrokeSample(preset, k, Modifier.fillMaxWidth(0.85f).height(36.dp), big = true) }
-        }
-    }
-
-    val right: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Colour", style = MaterialTheme.typography.titleSmall, color = theme.text)
-            ColorRow(if (k == ToolKind.PEN) PenColors else MarkerColors, preset.color) { edit(preset.copy(color = it)) }
-            when (k) {
-                ToolKind.PEN -> {
-                    Stepper("Thickness", preset.width, 0.5f, 6f, 0.5f, "pt") { edit(preset.copy(width = it)) }
-                    Text("Lines", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    Segmented(listOf("Freehand", "Straight"), if (t.penStraight) 1 else 0) { ctrl.updateTools(t.copy(penStraight = it == 1)) }
-                    Text("Tip: pause at the end of any stroke to straighten it.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
-                }
-                ToolKind.HIGHLIGHTER -> {
-                    Stepper("Height", preset.width, 4f, 24f, 1f, "pt") { edit(preset.copy(width = it)) }
-                    Text("Lines", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    Segmented(listOf("Freehand", "Straight across"), if (t.hlStraight) 1 else 0) { ctrl.updateTools(t.copy(hlStraight = it == 1)) }
-                    Text("Straight highlights always run horizontally along the text line.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
-                }
-                else -> {
-                    Text("Name (shown in Notes)", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    androidx.compose.material3.OutlinedTextField(
-                        value = preset.name,
-                        onValueChange = { edit(preset.copy(name = it.take(24))) },
-                        singleLine = true,
-                        placeholder = { Text("e.g. Exam, Question, Definition") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        "Drag the pen across text to mark it. Tap a mark to change its colour or attach a note. The name tags the mark in Notes, so you can filter and export by it.",
-                        style = MaterialTheme.typography.bodySmall, color = theme.muted,
-                    )
-                }
+    Box(modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.BottomCenter) {
+        Surface(
+            Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp), color = theme.sheet, contentColor = theme.text, shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                ToolSettingsContent(ctrl, panel, twoColumns = wide, onDone = onClose)
             }
         }
-    }
-
-    if (twoColumns) {
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Box(Modifier.width(296.dp)) { left() }
-            Box(Modifier.weight(1f)) { right() }
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { left(); right() }
     }
 }
 

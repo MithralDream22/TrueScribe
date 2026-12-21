@@ -30,9 +30,9 @@ object Prefs {
             penPresets = decode(p.getString("penPresets", null), ToolConfig.DEFAULT_PEN)
                 .map { it.copy(width = (Math.round(it.width * 2f) / 2f).coerceIn(0.5f, 6f)) },
             penIndex = p.getInt("penIndex", 0).coerceIn(0, 2),
-            hlPresets = decode(p.getString("hlPresets", null), ToolConfig.DEFAULT_HL),
+            hlPresets = decode(p.getString("hlPresets", null), ToolConfig.DEFAULT_HL).map { it.copy(color = Palette.vivid(it.color)) },
             hlIndex = p.getInt("hlIndex", 0).coerceIn(0, 2),
-            textPresets = decode(p.getString("textPresets", null), ToolConfig.DEFAULT_TEXT),
+            textPresets = decode(p.getString("textPresets", null), ToolConfig.DEFAULT_TEXT).map { it.copy(color = Palette.vivid(it.color)) },
             textIndex = p.getInt("textIndex", 0).coerceIn(0, 2),
             penStraight = p.getBoolean("penStraight", d.penStraight),
             hlStraight = p.getBoolean("hlStraight", d.hlStraight),

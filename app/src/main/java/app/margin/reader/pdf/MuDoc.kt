@@ -355,7 +355,7 @@ class MuDoc private constructor(
                     val annot = page.createAnnotation(PDFAnnotation.TYPE_INK)
                     val c = s.color
                     annot.setColor(floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f))
-                    annot.setOpacity(if (s.kind == ToolKind.HIGHLIGHTER) 0.45f else Color.alpha(c) / 255f)
+                    annot.setOpacity(if (s.kind == ToolKind.HIGHLIGHTER) 0.45f * Color.alpha(c) / 255f else Color.alpha(c) / 255f)
                     annot.setBorderWidth(if (s.kind == ToolKind.PEN) s.width * s.averagePressureFactor() else s.width)
                     val pts = s.points
                     val n = pts.size / 3
