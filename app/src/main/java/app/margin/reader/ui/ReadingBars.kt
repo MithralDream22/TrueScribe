@@ -284,7 +284,7 @@ private fun StripItems(ctrl: ReaderController, openSettings: (ToolPanel) -> Unit
             StraightToggle(ctrl)
         }
         ToolKind.TEXT_MARKER -> if (showHints) Hint("Tap a mark to add a note")
-        ToolKind.SELECT -> Hint(if (showHints) "Draw over text to select it. Fingers still scroll." else "Draw over text to select it")
+        ToolKind.SELECT -> Hint(if (showHints) "Draw over text, then pick a category or Note. Fingers still scroll." else "Draw over text to mark it or add a note")
         ToolKind.ERASER -> {
             Hint("Removes whole strokes")
             TextButton(onClick = { ctrl.clearPage() }, enabled = ctrl.hasInkOnPage()) { Text("Clear page") }
@@ -609,16 +609,24 @@ fun SelectionCapsule(ctrl: ReaderController, anchor: IntRect, onLinkCopied: () -
     CapsulePopup(anchor) {
         Surface(shape = RoundedCornerShape(28.dp), color = bg, contentColor = fg, shadowElevation = 10.dp) {
             Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ctrl.tools.textPresets.forEach { p ->
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape)
-                            .semantics { contentDescription = "Highlight" + (app.margin.reader.data.Categories.nameFor(p.color).takeIf { it.isNotBlank() }?.let { " as $it" } ?: "") }
-                            .clickable(role = Role.Button) { ctrl.createHighlight(sel, p.color, openNote = false) },
-                        contentAlignment = Alignment.Center,
-                    ) { Box(Modifier.size(24.dp).background(Color(p.color), CircleShape)) }
+                // Your note categories: tap one to mark the passage with it.
+                val cats = app.margin.reader.data.Categories.list
+                Row(Modifier.widthIn(max = 200.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    cats.forEach { c ->
+                        val last = app.margin.reader.data.Palette.sameColour(c.color, ctrl.noteColor)
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape)
+                                .semantics { contentDescription = "Mark as ${c.name}"; selected = last }
+                                .clickable(role = Role.Button) { ctrl.markSelection(sel, c.color, openNote = false) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (last) Box(Modifier.size(32.dp).border(2.dp, fg.copy(alpha = 0.6f), CircleShape))
+                            Box(Modifier.size(24.dp).background(Color(c.color), CircleShape))
+                        }
+                    }
                 }
                 Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(fg.copy(alpha = 0.25f)))
-                CapsuleAction("Note", fg) { ctrl.createHighlight(sel, ctrl.tools.textColor, openNote = true) }
+                CapsuleAction("Note", fg) { ctrl.markSelection(sel, ctrl.noteColor, openNote = true) }
                 CapsuleAction("Copy", fg) { ctrl.copyText(sel.text); ctrl.clearSelection() }
                 CapsuleAction("Search", fg) { ctrl.searchFor(sel.text) }
                 CapsuleAction("Define", fg) { ctrl.define(sel.text) }

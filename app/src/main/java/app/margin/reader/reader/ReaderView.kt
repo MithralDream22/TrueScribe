@@ -1338,7 +1338,7 @@ class ReaderView(context: Context) : View(context) {
         selAx = toPageX(page, x); selAy = toPageY(page, y)
         selDownX = x; selDownY = y
         selMoved = false
-        selMarks = tools.tool == ToolKind.TEXT_MARKER
+        selMarks = false
         selGen++
     }
 

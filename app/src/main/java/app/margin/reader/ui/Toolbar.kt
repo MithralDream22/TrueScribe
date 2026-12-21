@@ -65,7 +65,7 @@ internal val MarkerColors = app.margin.reader.data.Palette.page1.filter { it != 
 /** Which settings panel is open: a preset of a colour tool, or the eraser/select info. */
 data class ToolPanel(val kind: ToolKind, val index: Int)
 
-internal val ToolOrder = listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER, ToolKind.TEXT_MARKER, ToolKind.SELECT, ToolKind.ERASER)
+internal val ToolOrder = listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER, ToolKind.SELECT, ToolKind.ERASER)
 
 internal fun iconFor(k: ToolKind): ImageVector = when (k) {
     ToolKind.PEN -> ToolIcons.Pen

@@ -537,11 +537,6 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                         Text(c.name, style = MaterialTheme.typography.labelLarge, color = if (on) theme.onSoft else theme.text, maxLines = 1)
                     }
                 }
-                ctrl.tools.textPresets.map { it.color }.filter { Categories.forColour(it) == null }.distinctBy { it and 0xFFFFFF }.forEach { c ->
-                    val on = Palette.sameColour(c, h.color)
-                    Box(Modifier.size(30.dp).clip(CircleShape).background(Color(c)).border(if (on) 3.dp else 1.dp, if (on) theme.accent else Color(0x33000000), CircleShape)
-                        .semantics { contentDescription = "Colour without category" }.clickable { ctrl.setHighlightColor(h.id, c) })
-                }
                 TextButton(onClick = { editCats = true }) { Text("Edit…") }
             }
             if (editCats) CategoryEditor { editCats = false }

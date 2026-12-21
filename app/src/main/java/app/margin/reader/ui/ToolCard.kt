@@ -141,7 +141,7 @@ fun ToolSettingsContent(ctrl: ReaderController, panel: ToolPanel, twoColumns: Bo
                 TextButton(onClick = { ctrl.clearPage(); onDone() }, enabled = ctrl.hasInkOnPage()) { Text("Clear this page") }
             }
             ToolKind.SELECT -> Text(
-                "Drag the pen across text to select it, then copy, search, highlight or add a note. With your finger, long-press a word and drag. Pull the blue handles to adjust.",
+                "Drag the pen across text to select it. The bar above the selection marks it with one of your note categories, adds a note, or copies, searches and links it. With your finger, long-press a word and drag. Pull the blue handles to adjust.",
                 style = MaterialTheme.typography.bodyMedium, color = theme.muted,
             )
         }
@@ -159,7 +159,7 @@ private fun InstrumentCard(ctrl: ReaderController, k: ToolKind, preset: Preset, 
     // ---------------- the instruments: tap one to switch between pen and highlighter
     Box(Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(16.dp))) {
         Row(Modifier.fillMaxWidth().height(104.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
-            listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER, ToolKind.TEXT_MARKER).forEach { kind ->
+            listOf(ToolKind.PEN, ToolKind.HIGHLIGHTER).forEach { kind ->
                 val on = kind == k
                 val ps = t.presets(kind)!!
                 val c = Color(ps[t.presetIndex(kind).coerceIn(0, ps.lastIndex)].color)

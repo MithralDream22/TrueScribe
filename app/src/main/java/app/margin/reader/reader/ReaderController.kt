@@ -284,7 +284,19 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     }
 
     override fun onTextMarked(selection: TextSelection) {
-        createHighlight(selection, tools.textColor, openNote = false)
+        createHighlight(selection, noteColor, openNote = false)
+    }
+
+    /** The category colour last used for a mark; Note and Link use it too. */
+    private var lastMarkColor by mutableStateOf<Int?>(null)
+    val noteColor: Int
+        get() = lastMarkColor?.takeIf { app.margin.reader.data.Categories.forColour(it) != null }
+            ?: app.margin.reader.data.Categories.list.firstOrNull()?.color ?: tools.textColor
+
+    /** Marks the selected passage with a category colour, optionally opening the note editor under it. */
+    fun markSelection(sel: TextSelection, color: Int, openNote: Boolean) {
+        lastMarkColor = color
+        createHighlight(sel, color, openNote = openNote)
     }
 
     override fun onHighlightTapped(id: String?) {
@@ -645,7 +657,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun copyLinkTo(sel: TextSelection) {
         val existing = highlights.firstOrNull { h -> h.page == sel.page && h.text == sel.text }
         if (existing != null) { copyText(linkFor(existing)); view.clearSelection(); return }
-        createHighlight(sel, tools.textColor, openNote = false) { h -> copyText(linkFor(h)) }
+        createHighlight(sel, noteColor, openNote = false) { h -> copyText(linkFor(h)) }
     }
 
     private fun markdownFor(list: List<TextHighlight>): String = buildString {

@@ -26,7 +26,8 @@ object Prefs {
         val p = sp(c)
         val d = ToolConfig()
         return ToolConfig(
-            tool = ToolKind.of(p.getInt("tool", d.tool.code)),
+            // The text marker is gone: notes and categories now come from selecting text.
+            tool = ToolKind.of(p.getInt("tool", d.tool.code)).let { if (it == ToolKind.TEXT_MARKER) ToolKind.SELECT else it },
             penPresets = decode(p.getString("penPresets", null), ToolConfig.DEFAULT_PEN)
                 .map { it.copy(width = (Math.round(it.width * 2f) / 2f).coerceIn(0.5f, 6f)) },
             penIndex = p.getInt("penIndex", 0).coerceIn(0, 2),
