@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Search
@@ -261,8 +262,20 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                             exit = slideOutVertically { it } + fadeOut(),
                         ) { SmartScrubber(ctrl) }
                     }
+                    // ---------------- notes dock: over the bottom of the page, which keeps its size
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val dockMax = maxHeight - 40.dp
+                        AnimatedVisibility(
+                            visible = ctrl.notesWorkspace && ready,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut(),
+                        ) {
+                            NotesDock(ctrl, dockMax, Modifier.onSizeChanged { ctrl.view.bottomObstruction = if (ctrl.notesWorkspace) it.height.toFloat() else 0f })
+                        }
+                        LaunchedEffect(ctrl.notesWorkspace) { if (!ctrl.notesWorkspace) ctrl.view.bottomObstruction = 0f }
+                    }
                 }
-                if (ctrl.notesWorkspace && ready) NotesWorkspace(ctrl, Modifier.weight(1f))
             }
         }
 
@@ -338,7 +351,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         if (anchor != null && !(ctrl.panelOpen && !wide) && ctrl.noteEditorFor == null && !ctrl.cropOpen && ctrl.wheelAt == null) {
             if (ctrl.selection != null && ctrl.selectionFinal) {
                 SelectionCapsule(ctrl, anchor) { scope.launch { snackbar.showSnackbar("Link to this passage copied") } }
-            } else if (ctrl.selection == null && ctrl.activeHighlightId != null) {
+            } else if (ctrl.selection == null && ctrl.activeHighlightId != null && ctrl.activeHighlightId != ctrl.popupHiddenFor) {
                 HighlightPopup(ctrl, anchor) { removed ->
                     scope.launch {
                         val r = snackbar.showSnackbar("Highlight deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
@@ -436,7 +449,7 @@ private fun ReaderMenu(
             CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false); menu = false }
             CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
             HorizontalDivider()
-            DropdownMenuItem(text = { Text("Notes beside the page") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
+            DropdownMenuItem(text = { Text("Notes dock") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
             DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
             CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
                 Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
@@ -553,6 +566,7 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                     Text(if (h.hasNote) "Edit note" else "Add note")
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = { ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
                 IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Icons.Filled.ContentCopy, "Copy text") }
                 IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Icons.Filled.Delete, "Delete highlight") }
             }

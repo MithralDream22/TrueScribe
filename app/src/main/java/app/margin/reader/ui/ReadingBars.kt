@@ -732,25 +732,68 @@ fun NoteComposer(ctrl: ReaderController, id: String, anchor: IntRect?) {
 
 // ====================================================================== notes workspace
 
-/** Notes beside the page: tap one and the page jumps to its passage. Tags filter; export in three formats. */
+/**
+ * The notes dock: a sheet over the bottom of the page, so the page itself never shrinks.
+ * Half shows this page's notes as a row of cards; Tall shows every note with category
+ * filters and export. Close hides it completely. Drag or tap the grip to change its height.
+ */
 @Composable
-fun NotesWorkspace(ctrl: ReaderController, modifier: Modifier = Modifier) {
+fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     val theme = LocalAppTheme.current
     var filter by remember { mutableStateOf<String?>(null) }   // null = all, "" = untagged, else tag
     var onlyNotes by remember { mutableStateOf(false) }
     var exportMenu by remember { mutableStateOf(false) }
-    val all = ctrl.sortedHighlights()
-    val tags = app.margin.reader.data.Categories.list.map { it.name to it.color }.distinctBy { it.first }
     var editCats by remember { mutableStateOf(false) }
+    val all = ctrl.sortedHighlights()
+    val onPage = all.filter { it.page == ctrl.page }
+    val tags = app.margin.reader.data.Categories.list.map { it.name to it.color }.distinctBy { it.first }
     val list = all.filter { h ->
         (!onlyNotes || h.hasNote) && when (filter) { null -> true; else -> ctrl.tagFor(h) == filter }
     }
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = theme.sheet, contentColor = theme.text, shadowElevation = 10.dp) {
+    val tall = ctrl.notesTall
+    val target = if (tall) (maxHeight * 0.62f).coerceAtLeast(320.dp) else 272.dp
+    val height by androidx.compose.animation.core.animateDpAsState(target.coerceAtMost(maxHeight), label = "dock")
+    var dragSum by remember { mutableStateOf(0f) }
+    Surface(modifier.fillMaxWidth().height(height), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        color = theme.sheet, contentColor = theme.text, shadowElevation = 12.dp) {
         Column(Modifier.navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Notes · ${list.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Box {
+            // ---------------- grip: drag up for Tall, down for Half, down again to close; tap to switch
+            Box(
+                Modifier.fillMaxWidth().height(28.dp)
+                    .semantics { contentDescription = if (tall) "Lower notes dock" else "Raise notes dock" }
+                    .clickable(role = Role.Button) { ctrl.notesTall = !tall }
+                    .pointerInput(tall) {
+                        androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                            onDragStart = { dragSum = 0f },
+                            onDragEnd = {
+                                val t = 40.dp.toPx()
+                                when {
+                                    dragSum < -t -> ctrl.notesTall = true
+                                    dragSum > t && tall -> ctrl.notesTall = false
+                                    dragSum > t -> ctrl.notesWorkspace = false
+                                }
+                            },
+                        ) { _, dy -> dragSum += dy }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.width(52.dp).height(5.dp).background(theme.muted.copy(alpha = 0.45f), RoundedCornerShape(3.dp))) }
+
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(10.dp))
+                Text(if (tall) "${list.size} of ${all.size}" else "${onPage.size} on this page",
+                    style = MaterialTheme.typography.labelLarge, color = theme.muted, maxLines = 1, modifier = Modifier.weight(1f))
+                Row(Modifier.clip(RoundedCornerShape(18.dp)).background(theme.field).padding(3.dp)) {
+                    listOf(false to "Half", true to "Tall").forEach { (v, label) ->
+                        val on = tall == v
+                        Box(
+                            Modifier.height(34.dp).clip(RoundedCornerShape(15.dp)).background(if (on) theme.accent else Color.Transparent)
+                                .semantics { selected = on }.clickable(role = Role.Tab) { ctrl.notesTall = v }.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (on) theme.onAccent else theme.text) }
+                    }
+                }
+                if (tall) Box {
                     IconButton(onClick = { exportMenu = true }, enabled = list.isNotEmpty()) { Icon(Icons.Filled.IosShare, "Export notes") }
                     DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
                         ReaderController.NotesFormat.entries.forEach { f ->
@@ -760,28 +803,85 @@ fun NotesWorkspace(ctrl: ReaderController, modifier: Modifier = Modifier) {
                 }
                 IconButton(onClick = { ctrl.notesWorkspace = false }) { Icon(Icons.Filled.Close, "Close notes") }
             }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TagChip("All", null, filter == null) { filter = null }
-                tags.forEach { (name, color) -> TagChip(name, Color(color), filter == name) { filter = if (filter == name) null else name } }
-                if (all.any { ctrl.tagFor(it).isBlank() }) TagChip("Untagged", null, filter == "") { filter = if (filter == "") null else "" }
-                TagChip("With notes", null, onlyNotes) { onlyNotes = !onlyNotes }
-                TagChip("Edit categories…", null, false) { editCats = true }
-            }
-            if (editCats) CategoryEditor { editCats = false }
-            if (list.isEmpty()) {
-                Text(
-                    if (all.isEmpty()) "Mark text with the text marker, or select it and pick a colour. Marks and their notes collect here."
-                    else "Nothing matches this filter.",
-                    style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(20.dp),
-                )
+
+            if (!tall) {
+                if (onPage.isEmpty()) {
+                    Text(
+                        if (all.isEmpty()) "Select text and pick a category or Note. Your marks and notes collect here."
+                        else "No notes on this page. Tall shows all ${all.size}.",
+                        style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(20.dp),
+                    )
+                } else {
+                    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    LaunchedEffect(ctrl.activeHighlightId) {
+                        onPage.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { rowState.animateScrollToItem(it) }
+                    }
+                    androidx.compose.foundation.lazy.LazyRow(
+                        state = rowState,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(onPage, key = { it.id }) { h ->
+                            DockCard(ctrl, h, h.id == ctrl.activeHighlightId, Modifier.width(280.dp).height(176.dp))
+                        }
+                    }
+                }
             } else {
-                LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(list, key = { it.id }) { h -> WorkspaceCard(ctrl, h, h.id == ctrl.activeHighlightId) }
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TagChip("All", null, filter == null) { filter = null }
+                    tags.forEach { (name, color) -> TagChip(name, Color(color), filter == name) { filter = if (filter == name) null else name } }
+                    if (all.any { ctrl.tagFor(it).isBlank() }) TagChip("Untagged", null, filter == "") { filter = if (filter == "") null else "" }
+                    TagChip("With notes", null, onlyNotes) { onlyNotes = !onlyNotes }
+                    TagChip("Edit categories…", null, false) { editCats = true }
+                }
+                if (list.isEmpty()) {
+                    Text(
+                        if (all.isEmpty()) "Select text and pick a category or Note. Your marks and notes collect here."
+                        else "Nothing matches this filter.",
+                        style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(20.dp),
+                    )
+                } else {
+                    val colState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    LaunchedEffect(ctrl.activeHighlightId) {
+                        list.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { colState.animateScrollToItem(it) }
+                    }
+                    LazyColumn(state = colState, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(list, key = { it.id }) { h -> WorkspaceCard(ctrl, h, h.id == ctrl.activeHighlightId) }
+                    }
                 }
             }
+            if (editCats) CategoryEditor { editCats = false }
+        }
+    }
+}
+
+/** A compact card for the Half dock: category, the passage and the note. */
+@Composable
+private fun DockCard(ctrl: ReaderController, h: TextHighlight, selected: Boolean, modifier: Modifier) {
+    val theme = LocalAppTheme.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) theme.bar else theme.field,
+        border = if (selected) BorderStroke(2.dp, Color(h.color)) else null,
+        modifier = modifier.clickable { ctrl.focusHighlight(h.id) },
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(Color(h.color), CircleShape))
+                Spacer(Modifier.width(6.dp))
+                Text(ctrl.tagFor(h).ifBlank { "Untagged" }, style = MaterialTheme.typography.labelMedium, color = theme.muted,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(onClick = { ctrl.focusHighlight(h.id); ctrl.noteEditorFor = h.id }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Edit, if (h.hasNote) "Edit note" else "Add note", tint = theme.muted, modifier = Modifier.size(18.dp))
+                }
+            }
+            Text("“${h.text}”", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = theme.muted,
+                maxLines = if (h.hasNote) 2 else 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
+            if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 10.dp))
         }
     }
 }

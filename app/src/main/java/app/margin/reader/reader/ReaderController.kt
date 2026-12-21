@@ -128,7 +128,22 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     var wheelAt by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
 
     /** Notes and the page side by side. */
+    /** The notes dock at the bottom of the page: open or fully closed, and Half or Tall. */
     var notesWorkspace by mutableStateOf(false)
+    var notesTall by mutableStateOf(false)
+
+    /** Opens the notes dock on a mark you tapped on the page, with its card selected. */
+    fun openNotesFor(id: String) {
+        val h = highlights.firstOrNull { it.id == id } ?: return
+        panelOpen = false
+        notesWorkspace = true
+        activeHighlightId = h.id
+        view.activeHighlightId = h.id
+        popupHiddenFor = h.id
+    }
+
+    /** A mark shown in the dock keeps its ring on the page but not its popup, until tapped again. */
+    var popupHiddenFor by mutableStateOf<String?>(null)
 
     /** After a jump (link, outline, note, search, scrubber): where you were, for the Back chip. */
     var backPage by mutableStateOf<Int?>(null)
@@ -300,6 +315,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     }
 
     override fun onHighlightTapped(id: String?) {
+        popupHiddenFor = null
         activeHighlightId = id
     }
 

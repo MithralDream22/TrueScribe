@@ -342,7 +342,7 @@ private fun NotesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = !onlyNotes, onClick = { onlyNotes = false }, label = { Text("All highlights  ${all.size}") })
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { ctrl.notesWorkspace = true; ctrl.panelOpen = false }, enabled = all.isNotEmpty()) { Text("Beside page") }
+            TextButton(onClick = { ctrl.notesWorkspace = true; ctrl.panelOpen = false }, enabled = all.isNotEmpty()) { Text("Open dock") }
             IconButton(onClick = { ctrl.shareNotes(onlyNotes) }, enabled = list.isNotEmpty()) {
                 Icon(Icons.Filled.Share, "Share notes with links")
             }

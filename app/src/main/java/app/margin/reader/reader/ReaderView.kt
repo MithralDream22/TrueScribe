@@ -393,6 +393,9 @@ class ReaderView(context: Context) : View(context) {
         activeHighlightId = h.id
     }
 
+    /** Height in px covered at the bottom (the notes dock), so jumps land above it. */
+    var bottomObstruction = 0f
+
     private fun scrollToQuads(page: Int, quads: List<FloatArray>) {
         val b = boxes[page]; val r = pageRects[page]; val s = scales[page]
         var minY = Float.MAX_VALUE; var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
@@ -401,13 +404,14 @@ class ReaderView(context: Context) : View(context) {
         val cy = r.top + (minY - b.y0) * s
         val cx = r.left + ((minX + maxX) / 2 - b.x0) * s
         stopMotion()
+        val anchorY = if (bottomObstruction > 0f) min(height * 0.3f, (height - bottomObstruction) * 0.35f) else height * 0.3f
         if (continuous) {
-            offY = cy * zoom - height * 0.3f
+            offY = cy * zoom - anchorY
             if (zoom > 1f) offX = cx * zoom - width / 2f
         } else {
             setCurrent(page)
             offX = if (zoom > 1f) cx * zoom - width / 2f else boundsXMin(page)
-            offY = if (zoom > 1f) cy * zoom - height * 0.3f else 0f
+            offY = if (zoom > 1f) cy * zoom - anchorY else 0f
         }
         clampAll(false)
         viewChanged()
