@@ -58,7 +58,7 @@ TrueScribe's own source code is MIT-licensed. Because the app links MuPDF, a bui
 - **Note categories you name yourself**: each category is a highlight colour with your name for it ("Exam", "Look up later", "Quote"…). Add, rename, recolour and delete them from the notes view (*Edit categories…*) or a mark's popup, where you can also move a mark to another category.
 - Tap any mark to change its colour, add or edit a note, copy it or delete it (with Undo).
 - **Notes** tab: every annotated passage with its note, in reading order. Each entry has a link back to its exact spot in the document. You can share all notes as Markdown, and the links in the shared text (`truescribe://note/…`) open the app at the passage.
-- **Notes beside the page** (Notes tab → *Beside page*, or ⋮ menu): the page shrinks to the top half and your notes fill the bottom. Tap a note and the page jumps to its passage. Filter by tag, show only marks with notes, and export as **Markdown, CSV or an Anki import file** (passage on the front, note on the back, tags from the preset names).
+- **Notes dock** (⋮ → *Notes dock*, Notes tab → *Open dock*, or the dock button in a mark's popup): a sheet over the bottom of the page, so the page keeps its full size. **Half** shows this page's notes as a row of cards; **Tall** shows every note with category filters and export as **Markdown, CSV or an Anki import file** (passage on the front, note on the back, tags from the category names). Drag or tap the grip to switch, drag down from Half or tap × to close it completely. Tap a note and the page jumps to its passage, placed above the dock.
 
 **Toolbar, docked or floating** (switch any time with the ⋮ menu, the rail's dock button or Appearance)
 - **Docked, tablet:** the top bar and the tools are **one 60 dp bar**: back, the side panel and the file (title and page) on the left, the four tools in the middle, undo / redo / bookmark / search / ⋮ on the right. A thin **tool strip** underneath shows only what the current tool needs: its presets, thickness in − / + steps, the straight-line toggle, or "Clear page" for the eraser. Tap the active tool again to hide or show the strip; tap the active preset or the slider icon to open the full settings drawer.
@@ -140,7 +140,7 @@ app/src/main/java/app/margin/reader/
   ui/LibraryScreen.kt      library home: continue reading, collections, recent notes, search
   ui/ReaderScreen.kt       reader layout, ⋮ menu, highlight popup
   ui/ReadingBars.kt        one bar + tool strip, thumb bar, smart scrubber, Back chip, tool wheel,
-                           selection capsule, note composer, notes workspace
+                           selection capsule, note composer, notes dock
   ui/Toolbar.kt            floating rail, tool settings
   ui/ReaderPanel.kt        Contents / Marks / Notes / Search / Pages panel (overlay or docked)
 ```
