@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -763,7 +764,7 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                     .semantics { contentDescription = if (tall) "Lower notes dock" else "Raise notes dock" }
                     .clickable(role = Role.Button) { ctrl.notesTall = !tall }
                     .pointerInput(tall) {
-                        androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                        detectVerticalDragGestures(
                             onDragStart = { dragSum = 0f },
                             onDragEnd = {
                                 val t = 40.dp.toPx()
@@ -773,7 +774,7 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                                     dragSum > t -> ctrl.notesWorkspace = false
                                 }
                             },
-                        ) { _, dy -> dragSum += dy }
+                        ) { _, dy: Float -> dragSum += dy }
                     },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.width(52.dp).height(5.dp).background(theme.muted.copy(alpha = 0.45f), RoundedCornerShape(3.dp))) }

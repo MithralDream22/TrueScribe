@@ -265,7 +265,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
                     // ---------------- notes dock: over the bottom of the page, which keeps its size
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val dockMax = maxHeight - 40.dp
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = ctrl.notesWorkspace && ready,
                             modifier = Modifier.align(Alignment.BottomCenter),
                             enter = slideInVertically { it } + fadeIn(),
