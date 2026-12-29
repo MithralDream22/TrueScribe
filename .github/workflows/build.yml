@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,3 +19,14 @@ jobs:
         with:
           name: TrueScribe-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+      # A phone can't open the artifact above (a zip behind a login), so the newest build also sits on its own branch
+      - name: Put the APK on the test-app branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir "$RUNNER_TEMP/out" && cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/out/TrueScribe.apk"
+          cd "$RUNNER_TEMP/out"
+          printf '# TrueScribe test app\n\n[Download TrueScribe.apk](https://github.com/%s/raw/test-app/TrueScribe.apk)\n\nBuilt from %s. This branch holds only the newest build.\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > README.md
+          git init -q -b test-app
+          git config user.name github-actions[bot] && git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add . && git commit -qm "Test app from $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" test-app
