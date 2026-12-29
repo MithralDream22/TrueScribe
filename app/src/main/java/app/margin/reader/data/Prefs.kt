@@ -62,6 +62,9 @@ object Prefs {
     fun toolStrip(c: Context) = sp(c).getBoolean("toolStrip", true)
     fun setToolStrip(c: Context, v: Boolean) = sp(c).edit().putBoolean("toolStrip", v).apply()
 
+    fun citeStyle(c: Context) = CiteStyle.entries.firstOrNull { it.name == sp(c).getString("citeStyle", null) } ?: CiteStyle.MLA
+    fun setCiteStyle(c: Context, v: CiteStyle) = sp(c).edit().putString("citeStyle", v.name).apply()
+
     fun volumeKeys(c: Context) = sp(c).getBoolean("volumeKeys", true)
     fun setVolumeKeys(c: Context, v: Boolean) = sp(c).edit().putBoolean("volumeKeys", v).apply()
 

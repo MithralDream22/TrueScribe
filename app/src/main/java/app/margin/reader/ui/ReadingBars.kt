@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
@@ -627,11 +629,14 @@ fun SelectionCapsule(ctrl: ReaderController, anchor: IntRect, onLinkCopied: () -
                     }
                 }
                 Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(fg.copy(alpha = 0.25f)))
-                CapsuleAction("Note", fg) { ctrl.markSelection(sel, ctrl.noteColor, openNote = true) }
-                CapsuleAction("Copy", fg) { ctrl.copyText(sel.text); ctrl.clearSelection() }
-                CapsuleAction("Search", fg) { ctrl.searchFor(sel.text) }
-                CapsuleAction("Define", fg) { ctrl.define(sel.text) }
-                CapsuleAction("Link", fg) { ctrl.copyLinkTo(sel); onLinkCopied() }
+                Row(Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    CapsuleAction("Quote", fg) { ctrl.quoteSelection(sel) }
+                    CapsuleAction("Note", fg) { ctrl.markSelection(sel, ctrl.noteColor, openNote = true) }
+                    CapsuleAction("Copy", fg) { ctrl.copyText(sel.text); ctrl.clearSelection() }
+                    CapsuleAction("Search", fg) { ctrl.searchFor(sel.text) }
+                    CapsuleAction("Define", fg) { ctrl.define(sel.text) }
+                    CapsuleAction("Link", fg) { ctrl.copyLinkTo(sel); onLinkCopied() }
+                }
             }
         }
     }
@@ -755,6 +760,7 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
     val target = if (tall) (maxHeight * 0.62f).coerceAtLeast(320.dp) else 272.dp
     val height by androidx.compose.animation.core.animateDpAsState(target.coerceAtMost(maxHeight), label = "dock")
     var dragSum by remember { mutableStateOf(0f) }
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 480
     Surface(modifier.fillMaxWidth().height(height), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         color = theme.sheet, contentColor = theme.text, shadowElevation = 12.dp) {
         Column(Modifier.navigationBarsPadding()) {
@@ -780,11 +786,13 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
             ) { Box(Modifier.width(52.dp).height(5.dp).background(theme.muted.copy(alpha = 0.45f), RoundedCornerShape(3.dp))) }
 
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(10.dp))
-                Text(if (tall) "${list.size} of ${all.size}" else "${onPage.size} on this page",
-                    style = MaterialTheme.typography.labelLarge, color = theme.muted, maxLines = 1, modifier = Modifier.weight(1f))
-                Row(Modifier.clip(RoundedCornerShape(18.dp)).background(theme.field).padding(3.dp)) {
+                Row(Modifier.weight(1f)) {
+                    DockTab("Notes", all.size, !ctrl.quotesTab) { ctrl.quotesTab = false }
+                    DockTab("Quotes", all.count { it.quote }, ctrl.quotesTab) { ctrl.quotesTab = true }
+                }
+                if (narrow) IconButton(onClick = { ctrl.notesTall = !tall }) {
+                    Icon(if (tall) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, if (tall) "Lower notes dock" else "Raise notes dock")
+                } else Row(Modifier.clip(RoundedCornerShape(18.dp)).background(theme.field).padding(3.dp)) {
                     listOf(false to "Half", true to "Tall").forEach { (v, label) ->
                         val on = tall == v
                         Box(
@@ -794,7 +802,8 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                         ) { Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = if (on) theme.onAccent else theme.text) }
                     }
                 }
-                if (tall) Box {
+                if (ctrl.quotesTab) IconButton(onClick = { ctrl.quoteExportOpen = true }) { Icon(Icons.Filled.IosShare, "Export quotes") }
+                else if (tall) Box {
                     IconButton(onClick = { exportMenu = true }, enabled = list.isNotEmpty()) { Icon(Icons.Filled.IosShare, "Export notes") }
                     DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
                         ReaderController.NotesFormat.entries.forEach { f ->
@@ -805,7 +814,8 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                 IconButton(onClick = { ctrl.notesWorkspace = false }) { Icon(Icons.Filled.Close, "Close notes") }
             }
 
-            if (!tall) {
+            if (ctrl.quotesTab) QuotesList(ctrl, tall)
+            else if (!tall) {
                 if (onPage.isEmpty()) {
                     Text(
                         if (all.isEmpty()) "Select text and pick a category or Note. Your marks and notes collect here."
@@ -856,6 +866,18 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
             }
             if (editCats) CategoryEditor { editCats = false }
         }
+    }
+}
+
+@Composable
+private fun DockTab(label: String, count: Int, on: Boolean, onClick: () -> Unit) {
+    val theme = LocalAppTheme.current
+    Box(
+        Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).semantics { selected = on }.clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$label $count", style = MaterialTheme.typography.titleSmall, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+            color = if (on) theme.accent else theme.muted, maxLines = 1, softWrap = false)
     }
 }
 

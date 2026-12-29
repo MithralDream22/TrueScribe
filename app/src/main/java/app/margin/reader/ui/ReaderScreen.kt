@@ -111,6 +111,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -203,6 +205,8 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
     val toggleStrip = { stripShown = !stripShown; Prefs.setToolStrip(context, stripShown); toolPanel = null }
     // Page colour follows theme + the separate page-colour setting.
     LaunchedEffect(theme.id, Appearance.pageMode) { ctrl.setPageTint(pageTintFor(theme, Appearance.pageMode)) }
+
+    LaunchedEffect(theme.id) { ctrl.view.quoteColor = theme.accent.toArgb() }
 
     val menu: @Composable () -> Unit = {
         ReaderMenu(
@@ -388,9 +392,16 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             }
         }
 
+        ctrl.quoteSaved?.let { (id, _) -> QuoteSavedNote(ctrl, id, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (ctrl.notesWorkspace) 288.dp else 96.dp)) }
+
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
     }
 
+    if (ctrl.sourceOpen) SourceSheet(
+        fileTitle = ctrl.entry.title, initial = ctrl.source, pageCount = if (ctrl.isEpub) 0 else ctrl.pageCount, startPage = ctrl.page + 1,
+        style = ctrl.citeStyle, onStyle = ctrl::chooseCiteStyle, thumb = { ctrl.thumb(it) },
+    ) { s -> ctrl.sourceOpen = false; if (s != ctrl.source) ctrl.setSource(s) }
+    if (ctrl.quoteExportOpen) QuoteExportSheet(ctrl) { message -> ctrl.quoteExportOpen = false; if (message != null) scope.launch { snackbar.showSnackbar(message) } }
     if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
 }
 
@@ -450,6 +461,8 @@ private fun ReaderMenu(
             CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Notes dock") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
+            DropdownMenuItem(text = { Text("Source and page numbers…") }, onClick = { menu = false; ctrl.sourceOpen = true })
+            DropdownMenuItem(text = { Text("Export quotes…") }, onClick = { menu = false; ctrl.quoteExportOpen = true })
             DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
             CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
                 Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
@@ -559,6 +572,11 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                     modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clickable { ctrl.noteEditorFor = h.id }.padding(vertical = 4.dp),
                 )
             }
+            if (h.quote) Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.FormatQuote, null, Modifier.size(18.dp), tint = theme.accent)
+                Spacer(Modifier.width(6.dp))
+                Text(ctrl.citationFor(h).annotated(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { ctrl.noteEditorFor = h.id }) {
                     Icon(Icons.Filled.Comment, null, Modifier.size(18.dp))
@@ -566,7 +584,10 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                     Text(if (h.hasNote) "Edit note" else "Add note")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
+                IconButton(onClick = { ctrl.setQuote(h.id, !h.quote) }) {
+                    Icon(Icons.Filled.FormatQuote, if (h.quote) "Not a quotation" else "Save as a quotation", tint = if (h.quote) theme.accent else theme.text)
+                }
+                IconButton(onClick = { ctrl.quotesTab = ctrl.quotesTab && h.quote; ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
                 IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Icons.Filled.ContentCopy, "Copy text") }
                 IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Icons.Filled.Delete, "Delete highlight") }
             }

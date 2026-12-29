@@ -57,6 +57,8 @@ data class DocMeta(
     val continuous: Boolean = false,     // false = page-by-page swiping
     /** Page crops as margins (left, top, right, bottom), fractions of the page; applied in the reader, never to the file. */
     val crops: Map<Int, FloatArray> = emptyMap(),
+    /** The source this file stands for, for the citations of its quotations. */
+    val source: SourceInfo? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("positionMark", positionMark)
@@ -67,6 +69,7 @@ data class DocMeta(
         put("crops", JSONObject().apply {
             crops.forEach { (page, m) -> put(page.toString(), JSONArray().apply { m.forEach { put(it.toDouble()) } }) }
         })
+        source?.let { put("source", it.toJson()) }
         put("bookmarks", JSONArray().apply {
             bookmarks.forEach { b ->
                 put(JSONObject().apply {
@@ -99,6 +102,7 @@ data class DocMeta(
                 layoutAspect = o.optDouble("layoutAspect", 0.0).toFloat(),
                 continuous = o.optBoolean("continuous", false),
                 crops = crops,
+                source = o.optJSONObject("source")?.let { SourceInfo.fromJson(it) },
             )
         }
     }

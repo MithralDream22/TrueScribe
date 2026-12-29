@@ -7,6 +7,11 @@ import android.graphics.RectF
 import androidx.compose.ui.unit.IntRect
 import app.margin.reader.data.HighlightStore
 import app.margin.reader.data.TextHighlight
+import app.margin.reader.data.Citations
+import app.margin.reader.data.CiteStyle
+import app.margin.reader.data.QuotesFile
+import app.margin.reader.data.Rich
+import app.margin.reader.data.SourceInfo
 import app.margin.reader.pdf.TextSelection
 import android.content.Intent
 import android.net.Uri
@@ -554,6 +559,49 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun setHighlightColor(id: String, color: Int) = updateHighlight(id) { it.copy(color = color) }
 
     fun setHighlightNote(id: String, note: String) = updateHighlight(id) { it.copy(note = note.trim()) }
+
+    // ---------------------------------------------------------------- quotations
+
+    /** The dock's Quotes list instead of all notes; the source and export sheets. */
+    var quotesTab by mutableStateOf(false)
+    var sourceOpen by mutableStateOf(false)
+    var quoteExportOpen by mutableStateOf(false)
+    /** The quotation just marked, for the message with Undo. The flag tells whether the mark itself is new. */
+    var quoteSaved by mutableStateOf<Pair<String, Boolean>?>(null)
+    var citeStyle by mutableStateOf(Prefs.citeStyle(context))
+        private set
+    val source: SourceInfo get() = meta.source ?: SourceInfo()
+
+    fun chooseCiteStyle(s: CiteStyle) { citeStyle = s; Prefs.setCiteStyle(context, s) }
+
+    fun setSource(s: SourceInfo) {
+        meta = meta.copy(source = s)
+        val m = meta
+        MarginApp.appScope.launch { Library.saveMeta(entry.id, m) }
+    }
+
+    private fun withSides(h: TextHighlight): TextHighlight {
+        val box = doc?.boxes?.getOrNull(h.page) ?: return h
+        fun right(q: FloatArray?) = q != null && (q[0] + q[2]) / 2f > box.x0 + box.w / 2f
+        return h.copy(startsRight = right(h.quads.firstOrNull()), endsRight = right(h.quads.lastOrNull()))
+    }
+
+    /** Saves the selected passage as a quotation. A passage that is already marked keeps its category and note. */
+    fun quoteSelection(sel: TextSelection) {
+        val old = highlights.firstOrNull { it.page == sel.page && it.text == sel.text }
+        if (old != null) { setQuote(old.id, true); view.clearSelection(); quoteSaved = old.id to false; return }
+        createHighlight(sel, noteColor, openNote = false) { h -> setQuote(h.id, true); quoteSaved = h.id to true }
+    }
+
+    fun setQuote(id: String, on: Boolean) = updateHighlight(id) { (if (on) withSides(it) else it).copy(quote = on) }
+    fun setQuoteText(id: String, text: String) = updateHighlight(id) { it.copy(quoteText = text.trim().takeIf { t -> t != QuotesFile.joinDivided(it.text) }.orEmpty()) }
+    fun setQuotePage(id: String, page: String) = updateHighlight(id) { it.copy(quotePage = page.trim().takeIf { p -> p != it.copy(quotePage = "").printedPage(source) }.orEmpty()) }
+    fun undoQuote() {
+        val (id, new) = quoteSaved ?: return
+        if (new) deleteHighlight(id) else setQuote(id, false)
+        quoteSaved = null
+    }
+    fun citationFor(h: TextHighlight): Rich = Citations.inText(source, h.printedPage(source), citeStyle)
 
     /** Removes a highlight and returns it so the UI can offer Undo. */
     fun deleteHighlight(id: String): TextHighlight? {
