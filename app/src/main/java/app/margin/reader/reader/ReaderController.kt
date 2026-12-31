@@ -594,8 +594,6 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         return h.withSides(box.x0, box.w)
     }
 
-    fun setQuoteText(id: String, text: String) = updateHighlight(id) { it.copy(quoteText = text.trim().takeIf { t -> t != QuotesFile.joinDivided(it.text) }.orEmpty()) }
-    fun setQuotePage(id: String, page: String) = updateHighlight(id) { it.copy(quotePage = page.trim().takeIf { p -> p != it.copy(quotePage = "").printedPage(source) }.orEmpty()) }
     fun citationFor(h: TextHighlight): Rich = Citations.inText(source, h.printedPage(source), citeStyle)
     /** The citation for exported notes; empty while the source has no details yet. */
     private fun exportCitation(h: TextHighlight): String = if (source.named) citationFor(h).plain else ""

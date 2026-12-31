@@ -801,7 +801,6 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                 if (tall) Box {
                     IconButton(onClick = { exportMenu = true }, enabled = list.isNotEmpty()) { Icon(Icons.Filled.IosShare, "Export notes") }
                     DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
-                        DropdownMenuItem(text = { Text("For CleanOffice or as text, with citations…") }, onClick = { exportMenu = false; ctrl.notesExportOpen = true })
                         ReaderController.NotesFormat.entries.forEach { f ->
                             DropdownMenuItem(text = { Text(f.label) }, onClick = { exportMenu = false; ctrl.exportNotes(list, f) })
                         }
@@ -828,7 +827,7 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(onPage, key = { it.id }) { h ->
-                            PassageCard(ctrl, h, false, Modifier.width(300.dp).height(176.dp))
+                            DockCard(ctrl, h, h.id == ctrl.activeHighlightId, Modifier.width(280.dp).height(176.dp))
                         }
                     }
                 }
@@ -852,15 +851,42 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
                 } else {
                     val colState = androidx.compose.foundation.lazy.rememberLazyListState()
                     LaunchedEffect(ctrl.activeHighlightId) {
-                        list.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { colState.animateScrollToItem(it + 1) }
+                        list.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { colState.animateScrollToItem(it) }
                     }
                     LazyColumn(state = colState, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item(key = "source") { SourceCard(ctrl, Modifier.fillMaxWidth()) }
-                        items(list, key = { it.id }) { h -> PassageCard(ctrl, h, true, Modifier.fillMaxWidth()) }
+                        items(list, key = { it.id }) { h -> WorkspaceCard(ctrl, h, h.id == ctrl.activeHighlightId) }
                     }
                 }
             }
             if (editCats) CategoryEditor { editCats = false }
+        }
+    }
+}
+
+/** A compact card for the Half dock: category, the passage and the note. */
+@Composable
+private fun DockCard(ctrl: ReaderController, h: TextHighlight, selected: Boolean, modifier: Modifier) {
+    val theme = LocalAppTheme.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) theme.bar else theme.field,
+        border = if (selected) BorderStroke(2.dp, Color(h.color)) else null,
+        modifier = modifier.clickable { ctrl.focusHighlight(h.id) },
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(Color(h.color), CircleShape))
+                Spacer(Modifier.width(6.dp))
+                Text(ctrl.tagFor(h).ifBlank { "Untagged" }, style = MaterialTheme.typography.labelMedium, color = theme.muted,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                IconButton(onClick = { ctrl.focusHighlight(h.id); ctrl.noteEditorFor = h.id }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.Edit, if (h.hasNote) "Edit note" else "Add note", tint = theme.muted, modifier = Modifier.size(18.dp))
+                }
+            }
+            Text("“${h.text}”", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = theme.muted,
+                maxLines = if (h.hasNote) 2 else 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
+            if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 10.dp))
         }
     }
 }
@@ -876,5 +902,35 @@ private fun TagChip(label: String, dot: Color?, on: Boolean, onClick: () -> Unit
     ) {
         if (dot != null) { Box(Modifier.size(10.dp).background(dot, CircleShape)); Spacer(Modifier.width(6.dp)) }
         Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) theme.onSoft else theme.text)
+    }
+}
+
+@Composable
+private fun WorkspaceCard(ctrl: ReaderController, h: TextHighlight, selected: Boolean) {
+    val theme = LocalAppTheme.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) theme.bar else theme.field,
+        border = if (selected) BorderStroke(2.dp, theme.accent) else null,
+        modifier = Modifier.fillMaxWidth().clickable { ctrl.focusHighlight(h.id) },
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)) {
+            Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
+            Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row {
+                    Text("p. ${h.page + 1}" + (ctrl.chapterFor(h.page)?.title?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.labelMedium, color = theme.accent, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    val tag = ctrl.tagFor(h)
+                    if (tag.isNotBlank()) Text(tag, style = MaterialTheme.typography.labelSmall, color = theme.muted)
+                }
+                Text("“${h.text}”", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = theme.muted,
+                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodyMedium)
+            }
+            IconButton(onClick = { ctrl.focusHighlight(h.id); ctrl.noteEditorFor = h.id }) {
+                Icon(Icons.Filled.Edit, if (h.hasNote) "Edit note" else "Add note", tint = theme.muted)
+            }
+        }
     }
 }
