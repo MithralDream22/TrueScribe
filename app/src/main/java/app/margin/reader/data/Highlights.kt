@@ -22,20 +22,24 @@ data class TextHighlight(
     val updatedAt: Long = createdAt,
     val mark: Long = -1L,
     val em: Float = 0f,
-    /** Marked as a quotation: listed under Quotes with a citation, and exported to CleanOffice. */
-    val quote: Boolean = false,
-    /** The quotation's wording and printed page, where you changed them by hand. */
+    /** Every passage can be quoted: the wording and printed page for that, where you changed them by hand. */
     val quoteText: String = "",
     val quotePage: String = "",
-    /** On a double page: does the passage begin / end on the right half? */
-    val startsRight: Boolean = false,
-    val endsRight: Boolean = false,
+    /** On a double page: does the passage begin / end on the right half? Null until measured. */
+    val startsRight: Boolean? = null,
+    val endsRight: Boolean? = null,
 ) {
     /** The wording of the quotation: yours, or the passage with divided words joined again. */
     val quoted: String get() = quoteText.ifBlank { QuotesFile.joinDivided(text) }
 
     /** The printed page for the citation: yours, or counted from the source's starting page. EPUBs have none of their own. */
-    fun printedPage(s: SourceInfo?): String = quotePage.ifBlank { if (em > 0f) "" else (s ?: SourceInfo()).printed(page + 1, startsRight, endsRight) }
+    fun printedPage(s: SourceInfo?): String = quotePage.ifBlank { if (em > 0f) "" else (s ?: SourceInfo()).printed(page + 1, startsRight == true, endsRight == true) }
+
+    /** Finds the halves of a double page from the page's left edge and width. */
+    fun withSides(left: Float, width: Float): TextHighlight {
+        fun right(q: FloatArray?) = q != null && (q[0] + q[2]) / 2f > left + width / 2f
+        return copy(startsRight = right(quads.firstOrNull()), endsRight = right(quads.lastOrNull()))
+    }
 
     val hasNote: Boolean get() = note.isNotBlank()
 
@@ -45,7 +49,10 @@ data class TextHighlight(
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("page", page); put("text", text); put("color", color); put("note", note)
         put("createdAt", createdAt); put("updatedAt", updatedAt); put("mark", mark); put("em", em.toDouble())
-        if (quote) { put("quote", true); put("quoteText", quoteText); put("quotePage", quotePage); put("startsRight", startsRight); put("endsRight", endsRight) }
+        if (quoteText.isNotEmpty()) put("quoteText", quoteText)
+        if (quotePage.isNotEmpty()) put("quotePage", quotePage)
+        startsRight?.let { put("startsRight", it) }
+        endsRight?.let { put("endsRight", it) }
         put("quads", JSONArray().apply { quads.forEach { q -> q.forEach { put(it.toDouble()) } } })
     }
 
@@ -64,11 +71,10 @@ data class TextHighlight(
                 updatedAt = o.optLong("updatedAt"),
                 mark = o.optLong("mark", -1L),
                 em = o.optDouble("em", 0.0).toFloat(),
-                quote = o.optBoolean("quote"),
                 quoteText = o.optString("quoteText"),
                 quotePage = o.optString("quotePage"),
-                startsRight = o.optBoolean("startsRight"),
-                endsRight = o.optBoolean("endsRight"),
+                startsRight = if (o.has("startsRight")) o.optBoolean("startsRight") else null,
+                endsRight = if (o.has("endsRight")) o.optBoolean("endsRight") else null,
             )
         }
     }

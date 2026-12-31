@@ -206,7 +206,6 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
     // Page colour follows theme + the separate page-colour setting.
     LaunchedEffect(theme.id, Appearance.pageMode) { ctrl.setPageTint(pageTintFor(theme, Appearance.pageMode)) }
 
-    LaunchedEffect(theme.id) { ctrl.view.quoteColor = theme.accent.toArgb() }
 
     val menu: @Composable () -> Unit = {
         ReaderMenu(
@@ -572,7 +571,7 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                     modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clickable { ctrl.noteEditorFor = h.id }.padding(vertical = 4.dp),
                 )
             }
-            if (h.quote) Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (ctrl.source.named) Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.FormatQuote, null, Modifier.size(18.dp), tint = theme.accent)
                 Spacer(Modifier.width(6.dp))
                 Text(ctrl.citationFor(h).annotated(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -584,10 +583,7 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                     Text(if (h.hasNote) "Edit note" else "Add note")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { ctrl.setQuote(h.id, !h.quote) }) {
-                    Icon(Icons.Filled.FormatQuote, if (h.quote) "Not a quotation" else "Save as a quotation", tint = if (h.quote) theme.accent else theme.text)
-                }
-                IconButton(onClick = { ctrl.quotesTab = ctrl.quotesTab && h.quote; ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
+                IconButton(onClick = { ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
                 IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Icons.Filled.ContentCopy, "Copy text") }
                 IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Icons.Filled.Delete, "Delete highlight") }
             }

@@ -86,6 +86,19 @@ class QuotesTest {
         assertNull(Citations.parse("hello"))
     }
 
+    /** Passages saved with only a category or a note, also by older versions, carry a citation too. */
+    @Test fun everyPassageIsAQuote() {
+        val old = TextHighlight.fromJson(JSONObject("""{"id":"o","page":1,"text":"every walk is a sort of crusade","color":1,"quads":[60,0,90,0,60,9,90,9]}"""))
+        assertNull(old.startsRight)
+        assertEquals("(Thoreau 658)", Citations.inText(thoreau, old.printedPage(thoreau), CiteStyle.MLA).show())
+        // On a double page the right half counts once it is measured, and the result is kept
+        val two = thoreau.copy(twoUp = true)
+        assertEquals("659", old.printedPage(two))
+        val kept = TextHighlight.fromJson(JSONObject(old.withSides(0f, 100f).copy(quotePage = "").toJson().toString()))
+        assertEquals("660", kept.printedPage(two))
+        assertEquals("12", TextHighlight.fromJson(JSONObject(old.copy(quotePage = "12").toJson().toString())).printedPage(two))
+    }
+
     @Test fun dividedWords() {
         assertEquals("the transformation of pre- and post-war", QuotesFile.joinDivided("the transfor- mation of pre- and post-war"))
     }
@@ -93,9 +106,9 @@ class QuotesTest {
     @Test fun storedAndExported() {
         val back = SourceInfo.fromJson(JSONObject(thoreau.copy(twoUp = true).toJson().toString()))
         assertEquals(thoreau.copy(twoUp = true), back)
-        val h = TextHighlight("q1", 3, listOf(FloatArray(8)), "a transfor- mation", 1, quote = true)
+        val h = TextHighlight("q1", 3, listOf(FloatArray(8)), "a transfor- mation", 1).withSides(0f, 100f)
         val h2 = TextHighlight.fromJson(JSONObject(h.toJson().toString()))
-        assertTrue(h2.quote); assertEquals("660", h2.printedPage(thoreau)); assertEquals("a transformation", h2.quoted)
+        assertEquals(false, h2.startsRight); assertEquals("660", h2.printedPage(thoreau)); assertEquals("a transformation", h2.quoted)
         assertEquals("12", h2.copy(quotePage = "12").printedPage(thoreau))
         val o = JSONObject(QuotesFile.json(listOf(QuotesFile.Book("b", "File", thoreau, listOf(QuoteItem("q1", "x", "660", 4, "Exam", "n", 5L)))), CiteStyle.MLA, notes = false, categories = true))
         assertEquals("truescribe-quotes", o.getString("format"))

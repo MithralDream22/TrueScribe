@@ -100,8 +100,12 @@ import app.margin.reader.data.SourceKind
 import app.margin.reader.data.TextHighlight
 import app.margin.reader.data.plain
 import app.margin.reader.reader.ReaderController
+import app.margin.reader.pdf.MuDoc
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 
@@ -121,7 +125,7 @@ fun QuoteSavedNote(ctrl: ReaderController, id: String, modifier: Modifier) {
     val page = h.printedPage(ctrl.source)
     Surface(modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp), shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg, shadowElevation = 8.dp) {
         Column(Modifier.padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 2.dp)) {
-            Text(buildAnnotatedString { append("Saved as a quotation"); if (ctrl.source.named) { append(": "); append(ctrl.citationFor(h).annotated()) } }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(buildAnnotatedString { append(if (ctrl.quoteSaved?.second == false) "Already saved" else "Saved"); if (ctrl.source.named) { append(": "); append(ctrl.citationFor(h).annotated()) } }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 when {
                     !ctrl.source.named -> "Add the source once, and every quote of this file gets its citation."
@@ -133,7 +137,7 @@ fun QuoteSavedNote(ctrl: ReaderController, id: String, modifier: Modifier) {
                 style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.85f), modifier = Modifier.padding(top = 2.dp, end = 10.dp),
             )
             Row(Modifier.align(Alignment.End)) {
-                TextButton(onClick = { ctrl.undoQuote() }) { Text("Undo", color = fg) }
+                if (ctrl.quoteSaved?.second == true) TextButton(onClick = { ctrl.undoQuote() }) { Text("Undo", color = fg) }
                 if (!ctrl.source.named) TextButton(onClick = { ctrl.quoteSaved = null; ctrl.sourceOpen = true }) { Text("Add source", color = fg) }
                 TextButton(onClick = { ctrl.quoteSaved = null; ctrl.quotesTab = true; ctrl.openNotesFor(id) }) { Text("Open quotes", color = fg) }
             }
@@ -146,11 +150,11 @@ fun QuoteSavedNote(ctrl: ReaderController, id: String, modifier: Modifier) {
 @Composable
 fun QuotesList(ctrl: ReaderController, tall: Boolean) {
     val theme = LocalAppTheme.current
-    val quotes = ctrl.sortedHighlights().filter { it.quote }
+    val quotes = ctrl.sortedHighlights()
     val shown = if (tall) quotes else quotes.filter { it.page == ctrl.page }
     val state = rememberLazyListState()
     LaunchedEffect(ctrl.activeHighlightId) { shown.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { state.animateScrollToItem(it + 1) } }
-    val empty = if (quotes.isEmpty()) "Select text and tap Quote. Your quotations collect here, each with its citation." else "No quotes on this page. Raise the dock to see all ${quotes.size}."
+    val empty = if (quotes.isEmpty()) "Select text and pick a category, Note or Quote. Every passage you save collects here with its citation." else "No quotes on this page. Raise the dock to see all ${quotes.size}."
     if (tall) LazyColumn(state = state, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "source") { SourceCard(ctrl, Modifier.fillMaxWidth()) }
         if (shown.isEmpty()) item(key = "empty") { Text(empty, style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(8.dp)) }
@@ -210,7 +214,6 @@ private fun QuoteCard(ctrl: ReaderController, h: TextHighlight, tall: Boolean, m
                         DropdownMenuItem(text = { Text("Edit text…") }, onClick = { menu = false; editText = true })
                         DropdownMenuItem(text = { Text(if (h.hasNote) "Edit note…" else "Add note…") }, onClick = { menu = false; ctrl.focusHighlight(h.id); ctrl.noteEditorFor = h.id })
                         DropdownMenuItem(text = { Text("Copy with citation") }, onClick = { menu = false; ctrl.copyText("“${h.quoted}” ${ctrl.citationFor(h).plain}") })
-                        DropdownMenuItem(text = { Text("Not a quotation") }, onClick = { menu = false; ctrl.setQuote(h.id, false) })
                     }
                 }
             }
@@ -434,6 +437,18 @@ private fun Stepper(value: Int, min: Int, max: Int, what: String, change: (Int) 
 
 private class ExportBook(val entry: BookEntry, val source: SourceInfo, val marks: List<TextHighlight>)
 
+/** On scans of double pages, finds the half of older passages in a file that is not open, so their page number is right. */
+private suspend fun measured(b: BookEntry, s: SourceInfo, marks: List<TextHighlight>): List<TextHighlight> {
+    if (!s.twoUp || b.format == BookFormat.EPUB || marks.none { it.startsRight == null }) return marks
+    return try {
+        val d = MuDoc.open(Library.bookFile(b).absolutePath, null)
+        try {
+            d.measureAllPages {}
+            marks.map { h -> val box = d.boxes.getOrNull(h.page); if (h.startsRight != null || box == null) h else h.withSides(box.x0, box.w) }
+        } finally { withContext(NonCancellable) { d.close() } }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { marks }
+}
+
 enum class QuoteFormat(val label: String, val ending: String, val mime: String) {
     CLEANOFFICE("For CleanOffice", "quotes", QuotesFile.MIME), TEXT("Plain text", "txt", "text/plain"), MARKDOWN("Markdown", "md", QuotesFile.MIME)
 }
@@ -452,9 +467,12 @@ fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
     var cats by remember { mutableStateOf(true) }
     var sourceFor by remember { mutableStateOf<ExportBook?>(null) }
     LaunchedEffect(Unit) {
-        val open = ExportBook(ctrl.entry, ctrl.source, ctrl.sortedHighlights().filter { it.quote })
-        val rest = Library.allHighlights().filter { it.second.quote && it.first.id != open.entry.id }.groupBy({ it.first }, { it.second })
-            .map { (b, l) -> ExportBook(b, Library.loadMeta(b.id).source ?: SourceInfo(), l.sortedWith(compareBy({ it.page }, { it.top }))) }
+        val open = ExportBook(ctrl.entry, ctrl.source, ctrl.sortedHighlights())
+        val rest = Library.allHighlights().filter { it.first.id != open.entry.id }.groupBy({ it.first }, { it.second })
+            .map { (b, l) ->
+                val s = Library.loadMeta(b.id).source ?: SourceInfo()
+                ExportBook(b, s, measured(b, s, l.sortedWith(compareBy({ it.page }, { it.top }))))
+            }
         // The open file is chosen; the others are one tap away
         off += rest.map { it.entry.id }
         books += (listOf(open) + rest).filter { it.marks.isNotEmpty() }
@@ -482,7 +500,7 @@ fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Export quotes", style = MaterialTheme.typography.titleLarge)
             Row(Modifier.horizontalScroll(rememberScrollState())) { Segmented(QuoteFormat.entries.map { it.label }, format.ordinal) { format = QuoteFormat.entries[it] } }
-            if (loaded && books.isEmpty()) Text("No quotes yet. Select text on a page and tap Quote.", color = theme.muted)
+            if (loaded && books.isEmpty()) Text("No quotes yet. Every passage you save on a page counts as one.", color = theme.muted)
             LazyColumn(Modifier.heightIn(max = 300.dp)) {
                 items(books, key = { it.entry.id }) { b ->
                     val on = b.entry.id !in off
@@ -513,7 +531,12 @@ fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
             sourceFor = null
             val i = books.indexOf(b)
             if (i >= 0) books[i] = ExportBook(b.entry, s, b.marks)
-            if (open) ctrl.setSource(s) else scope.launch { Library.saveMeta(b.entry.id, Library.loadMeta(b.entry.id).copy(source = s)) }
+            if (open) ctrl.setSource(s) else scope.launch {
+                Library.saveMeta(b.entry.id, Library.loadMeta(b.entry.id).copy(source = s))
+                val marks = measured(b.entry, s, b.marks)
+                val k = books.indexOfFirst { it.entry.id == b.entry.id }
+                if (k >= 0) books[k] = ExportBook(b.entry, s, marks)
+            }
         }
     }
 }

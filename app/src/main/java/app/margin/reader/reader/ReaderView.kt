@@ -206,11 +206,6 @@ class ReaderView(context: Context) : View(context) {
         set(value) { field = value; invalidate(); reportAnchor() }
 
     /** Show a small badge in the page margin next to every highlight that has a note. */
-    /** Quotations are underlined in the theme's accent colour. */
-    var quoteColor = 0xFFB8475E.toInt()
-        set(v) { field = v; invalidate() }
-    private val quoteMark = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD); color = 0xFFFFFFFF.toInt() }
-    private val quoteLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     var marginBadges = true
         set(value) { field = value; invalidate() }
 
@@ -665,7 +660,7 @@ class ReaderView(context: Context) : View(context) {
 
     /** Note badges sit in the margin beside their passage: outside the page if there is room, else on its right edge. */
     private fun drawMarginBadges(canvas: Canvas, page: Int, sr: RectF) {
-        val list = textHighlights[page]?.filter { it.hasNote || it.quote } ?: return
+        val list = textHighlights[page]?.filter { it.hasNote } ?: return
         if (list.isEmpty()) return
         val r = 13 * density
         val cx = if (width - sr.right >= 2 * r + 10 * density) sr.right + r + 6 * density else sr.right - r - 6 * density
@@ -679,20 +674,14 @@ class ReaderView(context: Context) : View(context) {
             val cy = max(pts[1], lastY + 2 * r + 4 * density)
             lastY = cy
             if (cy < -r || cy > height + r) continue
-            badgePaint.color = if (h.quote) quoteColor else displayColor(h.color) or 0xFF000000.toInt()
+            badgePaint.color = displayColor(h.color) or 0xFF000000.toInt()
             canvas.drawCircle(cx, cy + 1.5f * density, r, badgeShadow)
             canvas.drawCircle(cx, cy, r, badgePaint)
             canvas.drawRect(cx - r, cy, cx, cy + r, badgePaint)   // teardrop corner points at the text
-            if (h.quote) {
-                quoteMark.textSize = 26 * density
-                quoteMark.color = if (androidx.core.graphics.ColorUtils.calculateLuminance(quoteColor) > 0.45) 0xFF1B1B1F.toInt() else 0xFFFFFFFF.toInt()
-                canvas.drawText("“", cx, cy + 14 * density, quoteMark)
-            } else {
-                badgeIcon.strokeWidth = 1.8f * density
-                val k = 5 * density
-                canvas.drawLine(cx - k, cy + k * 0.6f, cx + k * 0.6f, cy - k, badgeIcon)
-                canvas.drawLine(cx - k, cy + k * 0.6f, cx - k * 0.7f, cy + k, badgeIcon)
-            }
+            badgeIcon.strokeWidth = 1.8f * density
+            val k = 5 * density
+            canvas.drawLine(cx - k, cy + k * 0.6f, cx + k * 0.6f, cy - k, badgeIcon)
+            canvas.drawLine(cx - k, cy + k * 0.6f, cx - k * 0.7f, cy + k, badgeIcon)
             badgeHits += RectF(cx - r - 4 * density, cy - r - 4 * density, cx + r + 4 * density, cy + r + 4 * density) to h.id
         }
     }
@@ -1498,11 +1487,6 @@ class ReaderView(context: Context) : View(context) {
             textHlPaint.color = displayColor(h.color)
             textHlPaint.alpha = 140
             for (q in h.quads) canvas.drawPath(quadPath(q), textHlPaint)
-            if (h.quote) {
-                quoteLine.color = quoteColor
-                quoteLine.strokeWidth = 2f * density * unit
-                for (q in h.quads) canvas.drawLine(q[4], q[5], q[6], q[7], quoteLine)
-            }
             if (h.hasNote) {
                 val q = h.quads.lastOrNull() ?: continue
                 val r = 4.5f * density * unit

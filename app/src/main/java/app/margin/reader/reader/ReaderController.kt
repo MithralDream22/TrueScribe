@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.RectF
 import androidx.compose.ui.unit.IntRect
 import app.margin.reader.data.HighlightStore
+import app.margin.reader.data.plain
 import app.margin.reader.data.TextHighlight
 import app.margin.reader.data.Citations
 import app.margin.reader.data.CiteStyle
@@ -221,6 +222,11 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
             if (isEpub) refreshBookmarkPages()
             // Real page sizes, measured in the background so the first page shows immediately.
             if (!d.reflowable) d.measureAllPages { boxes -> view.updateBoxes(croppedBoxes(boxes)) }
+            // Passages saved before every one of them could be quoted don't know their half of a double page yet
+            if (!isEpub && highlights.any { it.startsRight == null }) {
+                for (i in highlights.indices) if (highlights[i].startsRight == null) highlights[i] = withSides(highlights[i])
+                saveHighlights()
+            }
         } catch (e: Throwable) {
             error = e.message ?: "This document could not be opened"
             loading = false
@@ -316,6 +322,12 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     /** Marks the selected passage with a category colour, optionally opening the note editor under it. */
     fun markSelection(sel: TextSelection, color: Int, openNote: Boolean) {
         lastMarkColor = color
+        // The same passage twice would be the same quotation twice, so a saved one only changes
+        highlights.firstOrNull { it.page == sel.page && it.text == sel.text }?.let { old ->
+            view.clearSelection()
+            if (openNote) { focusHighlight(old.id); noteEditorFor = old.id } else setHighlightColor(old.id, color)
+            return
+        }
         createHighlight(sel, color, openNote = openNote)
     }
 
@@ -526,7 +538,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun createHighlight(sel: TextSelection, color: Int, openNote: Boolean, then: ((TextHighlight) -> Unit)? = null) {
         scope.launch {
             val mark = doc?.markForPage(sel.page) ?: -1L
-            val h = TextHighlight(
+            val h = withSides(TextHighlight(
                 id = UUID.randomUUID().toString(),
                 page = sel.page,
                 quads = sel.quads,
@@ -534,7 +546,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
                 color = color,
                 mark = mark,
                 em = if (isEpub) meta.em else 0f,
-            )
+            ))
             highlights.add(h)
             view.clearSelection()
             pushHighlights()
@@ -566,7 +578,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     var quotesTab by mutableStateOf(false)
     var sourceOpen by mutableStateOf(false)
     var quoteExportOpen by mutableStateOf(false)
-    /** The quotation just marked, for the message with Undo. The flag tells whether the mark itself is new. */
+    /** The passage just saved with Quote, for the message with its citation. The flag tells whether it is new and can be undone. */
     var quoteSaved by mutableStateOf<Pair<String, Boolean>?>(null)
     var citeStyle by mutableStateOf(Prefs.citeStyle(context))
         private set
@@ -582,26 +594,26 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     private fun withSides(h: TextHighlight): TextHighlight {
         val box = doc?.boxes?.getOrNull(h.page) ?: return h
-        fun right(q: FloatArray?) = q != null && (q[0] + q[2]) / 2f > box.x0 + box.w / 2f
-        return h.copy(startsRight = right(h.quads.firstOrNull()), endsRight = right(h.quads.lastOrNull()))
+        return h.withSides(box.x0, box.w)
     }
 
-    /** Saves the selected passage as a quotation. A passage that is already marked keeps its category and note. */
+    /** Saves the selected passage and shows its citation. A passage that is already saved keeps its category and note. */
     fun quoteSelection(sel: TextSelection) {
         val old = highlights.firstOrNull { it.page == sel.page && it.text == sel.text }
-        if (old != null) { setQuote(old.id, true); view.clearSelection(); quoteSaved = old.id to false; return }
-        createHighlight(sel, noteColor, openNote = false) { h -> setQuote(h.id, true); quoteSaved = h.id to true }
+        if (old != null) { view.clearSelection(); quoteSaved = old.id to false; return }
+        createHighlight(sel, noteColor, openNote = false) { h -> quoteSaved = h.id to true }
     }
 
-    fun setQuote(id: String, on: Boolean) = updateHighlight(id) { (if (on) withSides(it) else it).copy(quote = on) }
     fun setQuoteText(id: String, text: String) = updateHighlight(id) { it.copy(quoteText = text.trim().takeIf { t -> t != QuotesFile.joinDivided(it.text) }.orEmpty()) }
     fun setQuotePage(id: String, page: String) = updateHighlight(id) { it.copy(quotePage = page.trim().takeIf { p -> p != it.copy(quotePage = "").printedPage(source) }.orEmpty()) }
     fun undoQuote() {
         val (id, new) = quoteSaved ?: return
-        if (new) deleteHighlight(id) else setQuote(id, false)
+        if (new) deleteHighlight(id)
         quoteSaved = null
     }
     fun citationFor(h: TextHighlight): Rich = Citations.inText(source, h.printedPage(source), citeStyle)
+    /** The citation for exported notes; empty while the source has no details yet. */
+    private fun exportCitation(h: TextHighlight): String = if (source.named) citationFor(h).plain else ""
 
     /** Removes a highlight and returns it so the UI can offer Undo. */
     fun deleteHighlight(id: String): TextHighlight? {
@@ -673,11 +685,11 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         fun tsv(v: String) = v.replace('\t', ' ').replace("\r", "").replace("\n", "<br>")
         val body = when (format) {
             NotesFormat.CSV -> buildString {
-                append("page,chapter,tag,passage,note,link\n")
+                append("page,chapter,tag,passage,note,link,citation\n")
                 for (h in list) {
                     append(h.page + 1).append(',').append(csv(chapterFor(h.page)?.title ?: "")).append(',')
                         .append(csv(tagFor(h))).append(',').append(csv(h.text)).append(',')
-                        .append(csv(h.note)).append(',').append(csv(linkFor(h))).append('\n')
+                        .append(csv(h.note)).append(',').append(csv(linkFor(h))).append(',').append(csv(exportCitation(h))).append('\n')
                 }
             }
             else -> buildString {
@@ -685,7 +697,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
                 val deck = entry.title.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(40)
                 for (h in list) {
                     val front = tsv(h.text)
-                    val back = tsv(h.note.ifBlank { "" }) + "<br><small>${tsv(entry.title)} · p. ${h.page + 1}</small>"
+                    val back = tsv(h.note.ifBlank { "" }) + "<br><small>${tsv(entry.title)} · p. ${h.page + 1}${exportCitation(h).let { if (it.isEmpty()) "" else " · ${tsv(it)}" }}</small>"
                     val tags = listOf(deck, tagFor(h).replace(' ', '_')).filter { it.isNotBlank() }.joinToString(" ")
                     append(front).append('\t').append(back).append('\t').append(tags).append('\n')
                 }
@@ -728,7 +740,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         append("# ").append(entry.title).append(" — notes\n\n")
         for (h in list) {
             val chapter = chapterFor(h.page)?.title
-            append("> ").append(h.text).append("\n\n")
+            append("> ").append(h.text).append(exportCitation(h).let { if (it.isEmpty()) "" else " $it" }).append("\n\n")
             if (h.hasNote) append(h.note).append("\n\n")
             val tag = tagFor(h)
             append("[Page ${h.page + 1}${if (chapter != null) " · $chapter" else ""}](${linkFor(h)})")

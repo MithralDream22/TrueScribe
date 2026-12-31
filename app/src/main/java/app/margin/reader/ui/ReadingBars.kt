@@ -788,7 +788,7 @@ fun NotesDock(ctrl: ReaderController, maxHeight: androidx.compose.ui.unit.Dp, mo
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f)) {
                     DockTab("Notes", all.size, !ctrl.quotesTab) { ctrl.quotesTab = false }
-                    DockTab("Quotes", all.count { it.quote }, ctrl.quotesTab) { ctrl.quotesTab = true }
+                    DockTab("Quotes", all.size, ctrl.quotesTab) { ctrl.quotesTab = true }
                 }
                 if (narrow) IconButton(onClick = { ctrl.notesTall = !tall }) {
                     Icon(if (tall) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, if (tall) "Lower notes dock" else "Raise notes dock")
