@@ -113,70 +113,19 @@ fun Rich.annotated(): AnnotatedString = buildAnnotatedString {
     for ((t, italic) in this@annotated) if (italic) withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(t) } else append(t)
 }
 
-// ====================================================================== after tapping Quote
+// ====================================================================== source and passages in the notes dock
 
 @Composable
-fun QuoteSavedNote(ctrl: ReaderController, id: String, modifier: Modifier) {
-    val theme = LocalAppTheme.current
-    val h = ctrl.highlights.firstOrNull { it.id == id } ?: return
-    LaunchedEffect(id) { delay(7000); if (ctrl.quoteSaved?.first == id) ctrl.quoteSaved = null }
-    val bg = if (theme.isDark) Color(0xFFF3ECEF) else Color(0xFF2B2230)
-    val fg = if (theme.isDark) Color(0xFF2B2230) else Color.White
-    val page = h.printedPage(ctrl.source)
-    Surface(modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp), shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg, shadowElevation = 8.dp) {
-        Column(Modifier.padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 2.dp)) {
-            Text(buildAnnotatedString { append(if (ctrl.quoteSaved?.second == false) "Already saved" else "Saved"); if (ctrl.source.named) { append(": "); append(ctrl.citationFor(h).annotated()) } }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            Text(
-                when {
-                    !ctrl.source.named -> "Add the source once, and every quote of this file gets its citation."
-                    ctrl.isEpub -> if (page.isEmpty()) "An EPUB has no printed page. Add it under Change page." else "Page $page in print"
-                    page.isEmpty() -> "This page comes before the first printed page you set."
-                    ctrl.source.starts.isEmpty() && h.quotePage.isBlank() -> "Page ${h.page + 1} of this PDF. Set the printed page number under Source."
-                    else -> "Page $page in print, page ${h.page + 1} of this PDF"
-                },
-                style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.85f), modifier = Modifier.padding(top = 2.dp, end = 10.dp),
-            )
-            Row(Modifier.align(Alignment.End)) {
-                if (ctrl.quoteSaved?.second == true) TextButton(onClick = { ctrl.undoQuote() }) { Text("Undo", color = fg) }
-                if (!ctrl.source.named) TextButton(onClick = { ctrl.quoteSaved = null; ctrl.sourceOpen = true }) { Text("Add source", color = fg) }
-                TextButton(onClick = { ctrl.quoteSaved = null; ctrl.quotesTab = true; ctrl.openNotesFor(id) }) { Text("Open quotes", color = fg) }
-            }
-        }
-    }
-}
-
-// ====================================================================== the Quotes list in the dock
-
-@Composable
-fun QuotesList(ctrl: ReaderController, tall: Boolean) {
-    val theme = LocalAppTheme.current
-    val quotes = ctrl.sortedHighlights()
-    val shown = if (tall) quotes else quotes.filter { it.page == ctrl.page }
-    val state = rememberLazyListState()
-    LaunchedEffect(ctrl.activeHighlightId) { shown.indexOfFirst { it.id == ctrl.activeHighlightId }.takeIf { it >= 0 }?.let { state.animateScrollToItem(it + 1) } }
-    val empty = if (quotes.isEmpty()) "Select text and pick a category, Note or Quote. Every passage you save collects here with its citation." else "No quotes on this page. Raise the dock to see all ${quotes.size}."
-    if (tall) LazyColumn(state = state, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "source") { SourceCard(ctrl, Modifier.fillMaxWidth()) }
-        if (shown.isEmpty()) item(key = "empty") { Text(empty, style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(8.dp)) }
-        items(shown, key = { it.id }) { h -> QuoteCard(ctrl, h, true, Modifier.fillMaxWidth()) }
-    } else LazyRow(state = state, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(key = "source") { SourceCard(ctrl, Modifier.width(250.dp).height(176.dp)) }
-        if (shown.isEmpty()) item(key = "empty") { Text(empty, style = MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.width(260.dp).padding(8.dp)) }
-        items(shown, key = { it.id }) { h -> QuoteCard(ctrl, h, false, Modifier.width(300.dp).height(176.dp)) }
-    }
-}
-
-@Composable
-private fun SourceCard(ctrl: ReaderController, modifier: Modifier) {
+fun SourceCard(ctrl: ReaderController, modifier: Modifier) {
     val theme = LocalAppTheme.current
     val s = ctrl.source
     Surface(shape = RoundedCornerShape(16.dp), color = theme.soft, contentColor = theme.onSoft, modifier = modifier.clickable { ctrl.sourceOpen = true }) {
         Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
             if (s.named) Text(Citations.entry(s, ctrl.citeStyle).annotated(), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            else Text("No source yet. Add author, title and year once, and every quote below gets its citation.", style = MaterialTheme.typography.bodyMedium)
+            else Text("No source yet. Add author, title and year once, and every passage below gets its citation.", style = MaterialTheme.typography.bodyMedium)
             Text(
                 when {
-                    ctrl.isEpub -> "An EPUB has no printed pages; add them quote by quote."
+                    ctrl.isEpub -> "An EPUB has no printed pages; add them passage by passage."
                     s.starts.isEmpty() -> "Printed page numbers not set yet"
                     else -> s.starts.minBy { it.pdf }.let { "Page ${it.pdf} of the PDF is page ${it.print}" }
                 },
@@ -187,8 +136,9 @@ private fun SourceCard(ctrl: ReaderController, modifier: Modifier) {
     }
 }
 
+/** A saved passage: citation, words, note and category. [tall] shows more of it. */
 @Composable
-private fun QuoteCard(ctrl: ReaderController, h: TextHighlight, tall: Boolean, modifier: Modifier) {
+fun PassageCard(ctrl: ReaderController, h: TextHighlight, tall: Boolean, modifier: Modifier) {
     val theme = LocalAppTheme.current
     var menu by remember { mutableStateOf(false) }
     var editText by remember { mutableStateOf(false) }
@@ -203,32 +153,32 @@ private fun QuoteCard(ctrl: ReaderController, h: TextHighlight, tall: Boolean, m
         Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(ctrl.citationFor(h).annotated(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = theme.accent,
+                    if (ctrl.source.named) Text(ctrl.citationFor(h).annotated(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = theme.accent,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (!ctrl.isEpub) Text("PDF page ${h.page + 1}", style = MaterialTheme.typography.labelMedium, color = theme.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+                    val at = (if (ctrl.isEpub) "Page" else "PDF page") + " ${h.page + 1}" + if (tall) ctrl.chapterFor(h.page)?.title?.let { " · $it" }.orEmpty() else ""
+                    Text(at, style = MaterialTheme.typography.labelMedium, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (ctrl.source.named) 10.dp else 0.dp))
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Change this quote", tint = theme.muted) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Change this passage", tint = theme.muted) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Change page…") }, onClick = { menu = false; editPage = true })
                         DropdownMenuItem(text = { Text("Edit text…") }, onClick = { menu = false; editText = true })
                         DropdownMenuItem(text = { Text(if (h.hasNote) "Edit note…" else "Add note…") }, onClick = { menu = false; ctrl.focusHighlight(h.id); ctrl.noteEditorFor = h.id })
-                        DropdownMenuItem(text = { Text("Copy with citation") }, onClick = { menu = false; ctrl.copyText("“${h.quoted}” ${ctrl.citationFor(h).plain}") })
+                        if (ctrl.source.named) DropdownMenuItem(text = { Text("Copy with citation") }, onClick = { menu = false; ctrl.copyText("“${h.quoted}” ${ctrl.citationFor(h).plain}") })
                     }
                 }
             }
             Text("“${h.quoted}”", style = MaterialTheme.typography.bodyMedium, maxLines = if (tall) 8 else if (h.hasNote) 3 else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp))
-            if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = if (tall) 4 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp, top = 4.dp))
+            if (h.hasNote) Text(h.note, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = if (tall) 8 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 10.dp, top = 4.dp))
             val tag = ctrl.tagFor(h)
             if (tag.isNotBlank()) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).background(Color(h.color), CircleShape)); Spacer(Modifier.width(6.dp))
                 Text(tag, style = MaterialTheme.typography.labelMedium, color = theme.muted)
             }
-            if (tall && ctrl.source.named) Text(Citations.entry(ctrl.source, ctrl.citeStyle).annotated(), style = MaterialTheme.typography.bodySmall, color = theme.muted, modifier = Modifier.padding(top = 6.dp, end = 10.dp))
         }
     }
-    if (editText) EditDialog("Wording of the quote", h.quoted, "Correct the text as it stands in print. The mark on the page stays.", lines = true, { editText = false }) { ctrl.setQuoteText(h.id, it) }
-    if (editPage) EditDialog("Printed page", page, if (ctrl.isEpub) "The page in the printed edition." else "Only for this quote. Leave it empty to count from the source's first page again.", lines = false, { editPage = false }) { ctrl.setQuotePage(h.id, it) }
+    if (editText) EditDialog("Wording of the passage", h.quoted, "Correct the text as it stands in print. The mark on the page stays.", lines = true, { editText = false }) { ctrl.setQuoteText(h.id, it) }
+    if (editPage) EditDialog("Printed page", page, if (ctrl.isEpub) "The page in the printed edition." else "Only for this passage. Leave it empty to count from the source's first page again.", lines = false, { editPage = false }) { ctrl.setQuotePage(h.id, it) }
 }
 
 @Composable
@@ -415,7 +365,7 @@ private fun PageNumbers(s: SourceInfo, change: (SourceInfo) -> Unit, pageCount: 
         change(s.copy(starts = starts + PageStart(next, (s.copy(starts = starts).printed(next) ?: 1) + 1)))
     }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Numbers jump later on") }
     if (s.named) Text(buildAnnotatedString {
-        append("A quote from page $startPage of the PDF is cited as ")
+        append("A passage from page $startPage of the PDF is cited as ")
         append(Citations.inText(s, s.printed(startPage, false, false), style).annotated())
     }, style = MaterialTheme.typography.bodyMedium, color = theme.muted)
 }
@@ -455,7 +405,7 @@ enum class QuoteFormat(val label: String, val ending: String, val mime: String) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
+fun NotesExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
     val theme = LocalAppTheme.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -484,23 +434,23 @@ fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
         val list = chosen.map { b ->
             QuotesFile.Book(b.entry.id, b.entry.title, b.source, b.marks.map { h -> QuoteItem(h.id, h.quoted, h.printedPage(b.source), h.page + 1, ctrl.tagFor(h), h.note, h.createdAt) })
         }
-        return if (format == QuoteFormat.CLEANOFFICE) QuotesFile.json(list, ctrl.citeStyle, notes, cats)
+        return if (format == QuoteFormat.CLEANOFFICE) QuotesFile.json(list, ctrl.citeStyle, notes, categories = true)
         else QuotesFile.text(list, ctrl.citeStyle, notes, cats, format == QuoteFormat.MARKDOWN)
     }
-    fun name() = "Quotes ${LocalDate.now()}.${format.ending}"
+    fun name() = "Notes ${LocalDate.now()}.${format.ending}"
     fun file(): File = File(File(context.cacheDir, "exports").apply { mkdirs() }, name()).apply { writeText(content()) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(format.mime)) { uri ->
         if (uri != null) scope.launch {
-            try { Export.copyTo(context, file(), uri); onClose(if (n == 1) "1 quote saved" else "$n quotes saved") }
+            try { Export.copyTo(context, file(), uri); onClose(if (n == 1) "1 passage saved" else "$n passages saved") }
             catch (e: Throwable) { onClose(e.message ?: "Export failed") }
         }
     }
     ModalBottomSheet(onDismissRequest = { onClose(null) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = theme.sheet.copy(alpha = 1f), contentColor = theme.text) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Export quotes", style = MaterialTheme.typography.titleLarge)
+            Text("Export notes", style = MaterialTheme.typography.titleLarge)
             Row(Modifier.horizontalScroll(rememberScrollState())) { Segmented(QuoteFormat.entries.map { it.label }, format.ordinal) { format = QuoteFormat.entries[it] } }
-            if (loaded && books.isEmpty()) Text("No quotes yet. Every passage you save on a page counts as one.", color = theme.muted)
+            if (loaded && books.isEmpty()) Text("No saved passages yet. Select text on a page and pick a category or Note.", color = theme.muted)
             LazyColumn(Modifier.heightIn(max = 300.dp)) {
                 items(books, key = { it.entry.id }) { b ->
                     val on = b.entry.id !in off
@@ -508,15 +458,15 @@ fun QuoteExportSheet(ctrl: ReaderController, onClose: (String?) -> Unit) {
                         Checkbox(on, { if (on) off += b.entry.id else off -= b.entry.id })
                         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                             Text(if (b.source.named) Citations.entry(b.source, ctrl.citeStyle).annotated() else AnnotatedString(b.entry.title), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text((if (b.marks.size == 1) "1 quote" else "${b.marks.size} quotes") + if (b.source.named) "" else ", no source yet", style = MaterialTheme.typography.bodySmall, color = theme.muted)
+                            Text((if (b.marks.size == 1) "1 passage" else "${b.marks.size} passages") + if (b.source.named) "" else ", no source yet", style = MaterialTheme.typography.bodySmall, color = theme.muted)
                         }
                         if (!b.source.named) TextButton(onClick = { sourceFor = b }) { Text("Add source") }
                     }
                 }
             }
             ToggleRow("Send my notes along", notes) { notes = it }
-            ToggleRow("Send categories along", cats) { cats = it }
-            if (format == QuoteFormat.CLEANOFFICE) Text("In CleanOffice: Paper panel, Quotes, Import. Importing again adds only new quotes.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
+            if (format != QuoteFormat.CLEANOFFICE) ToggleRow("Send categories along", cats) { cats = it }
+            else Text("Each passage keeps its category. In CleanOffice: Paper panel, Quotes, Import, then sort by source or by category. Importing again adds only new passages.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(enabled = n > 0, onClick = { save.launch(name()) }, modifier = Modifier.weight(1f)) { Text("Save to a folder") }
                 Button(enabled = n > 0, onClick = {

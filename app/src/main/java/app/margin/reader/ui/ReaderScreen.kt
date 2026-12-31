@@ -391,7 +391,6 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             }
         }
 
-        ctrl.quoteSaved?.let { (id, _) -> QuoteSavedNote(ctrl, id, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (ctrl.notesWorkspace) 288.dp else 96.dp)) }
 
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
     }
@@ -400,7 +399,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         fileTitle = ctrl.entry.title, initial = ctrl.source, pageCount = if (ctrl.isEpub) 0 else ctrl.pageCount, startPage = ctrl.page + 1,
         style = ctrl.citeStyle, onStyle = ctrl::chooseCiteStyle, thumb = { ctrl.thumb(it) },
     ) { s -> ctrl.sourceOpen = false; if (s != ctrl.source) ctrl.setSource(s) }
-    if (ctrl.quoteExportOpen) QuoteExportSheet(ctrl) { message -> ctrl.quoteExportOpen = false; if (message != null) scope.launch { snackbar.showSnackbar(message) } }
+    if (ctrl.notesExportOpen) NotesExportSheet(ctrl) { message -> ctrl.notesExportOpen = false; if (message != null) scope.launch { snackbar.showSnackbar(message) } }
     if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
 }
 
@@ -461,7 +460,7 @@ private fun ReaderMenu(
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Notes dock") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
             DropdownMenuItem(text = { Text("Source and page numbers…") }, onClick = { menu = false; ctrl.sourceOpen = true })
-            DropdownMenuItem(text = { Text("Export quotes…") }, onClick = { menu = false; ctrl.quoteExportOpen = true })
+            DropdownMenuItem(text = { Text("Export notes…") }, onClick = { menu = false; ctrl.notesExportOpen = true })
             DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
             CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
                 Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)

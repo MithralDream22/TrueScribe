@@ -574,12 +574,9 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
 
     // ---------------------------------------------------------------- quotations
 
-    /** The dock's Quotes list instead of all notes; the source and export sheets. */
-    var quotesTab by mutableStateOf(false)
+    /** The source and export sheets. */
     var sourceOpen by mutableStateOf(false)
-    var quoteExportOpen by mutableStateOf(false)
-    /** The passage just saved with Quote, for the message with its citation. The flag tells whether it is new and can be undone. */
-    var quoteSaved by mutableStateOf<Pair<String, Boolean>?>(null)
+    var notesExportOpen by mutableStateOf(false)
     var citeStyle by mutableStateOf(Prefs.citeStyle(context))
         private set
     val source: SourceInfo get() = meta.source ?: SourceInfo()
@@ -597,20 +594,8 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         return h.withSides(box.x0, box.w)
     }
 
-    /** Saves the selected passage and shows its citation. A passage that is already saved keeps its category and note. */
-    fun quoteSelection(sel: TextSelection) {
-        val old = highlights.firstOrNull { it.page == sel.page && it.text == sel.text }
-        if (old != null) { view.clearSelection(); quoteSaved = old.id to false; return }
-        createHighlight(sel, noteColor, openNote = false) { h -> quoteSaved = h.id to true }
-    }
-
     fun setQuoteText(id: String, text: String) = updateHighlight(id) { it.copy(quoteText = text.trim().takeIf { t -> t != QuotesFile.joinDivided(it.text) }.orEmpty()) }
     fun setQuotePage(id: String, page: String) = updateHighlight(id) { it.copy(quotePage = page.trim().takeIf { p -> p != it.copy(quotePage = "").printedPage(source) }.orEmpty()) }
-    fun undoQuote() {
-        val (id, new) = quoteSaved ?: return
-        if (new) deleteHighlight(id)
-        quoteSaved = null
-    }
     fun citationFor(h: TextHighlight): Rich = Citations.inText(source, h.printedPage(source), citeStyle)
     /** The citation for exported notes; empty while the source has no details yet. */
     private fun exportCitation(h: TextHighlight): String = if (source.named) citationFor(h).plain else ""
