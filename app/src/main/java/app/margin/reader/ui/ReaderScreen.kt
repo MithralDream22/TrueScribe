@@ -1,7 +1,6 @@
 package app.margin.reader.ui
 
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import app.margin.reader.data.Palette
 import app.margin.reader.data.Categories
@@ -10,17 +9,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.material.icons.filled.Comment
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.platform.LocalDensity
@@ -28,8 +19,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -38,7 +27,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.margin.reader.data.TextHighlight
-import app.margin.reader.reader.Preset
+import app.margin.reader.reader.FullView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,7 +38,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,31 +47,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Redo
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -92,14 +61,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -111,14 +77,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -130,7 +104,6 @@ import app.margin.reader.data.BookEntry
 import app.margin.reader.data.BookFormat
 import app.margin.reader.data.Export
 import app.margin.reader.data.Prefs
-import app.margin.reader.data.ToolKind
 import app.margin.reader.reader.ReaderController
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -144,7 +117,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
     val ctrl = remember(entry.id) { ReaderController(context, entry).also { it.pendingFocusId = focusHighlightId } }
     // A deep link into an already open document.
     LaunchedEffect(focusHighlightId) {
-        if (focusHighlightId != null && !ctrl.loading) ctrl.focusHighlight(focusHighlightId)
+        if (focusHighlightId != null && !ctrl.loading) { ctrl.fullView = FullView.PAGE; ctrl.focusHighlight(focusHighlightId) }
     }
 
     LaunchedEffect(ctrl) { ctrl.open() }
@@ -162,11 +135,12 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
     // Immersive reading: system bars follow the reader chrome.
     val window = (context as? Activity)?.window
-    LaunchedEffect(ctrl.chromeVisible) {
+    val barsShown = ctrl.chromeVisible || ctrl.fullView != FullView.PAGE
+    LaunchedEffect(barsShown) {
         val w = window ?: return@LaunchedEffect
         val c = WindowCompat.getInsetsController(w, w.decorView)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (ctrl.chromeVisible) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
+        if (barsShown) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
     }
     DisposableEffect(Unit) {
         onDispose { window?.let { WindowCompat.getInsetsController(it, it.decorView).show(WindowInsetsCompat.Type.systemBars()) } }
@@ -177,8 +151,9 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
             ctrl.wheelAt != null -> ctrl.wheelAt = null
             ctrl.noteEditorFor != null -> ctrl.noteEditorFor = null
             ctrl.cropOpen -> ctrl.cropOpen = false
+            ctrl.fullView != FullView.PAGE -> ctrl.fullView = FullView.PAGE
+            ctrl.sliderOpen -> ctrl.sliderOpen = false
             ctrl.notesWorkspace -> ctrl.notesWorkspace = false
-            ctrl.panelOpen -> ctrl.panelOpen = false
             ctrl.selection != null -> ctrl.clearSelection()
             ctrl.activeHighlightId != null -> ctrl.dismissPopup()
             ctrl.searchResults.isNotEmpty() -> ctrl.clearSearch()
@@ -200,170 +175,154 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
 
     val theme = LocalAppTheme.current
     var toolPanel by remember { mutableStateOf<ToolPanel?>(null) }
-    var appearanceOpen by remember { mutableStateOf(false) }
-    var stripShown by remember { mutableStateOf(Prefs.toolStrip(context)) }
-    val toggleStrip = { stripShown = !stripShown; Prefs.setToolStrip(context, stripShown); toolPanel = null }
-    // Page colour follows theme + the separate page-colour setting.
-    LaunchedEffect(theme.id, Appearance.pageMode) { ctrl.setPageTint(pageTintFor(theme, Appearance.pageMode)) }
+    var displayOpen by remember { mutableStateOf(false) }
+    // The page has a colour of its own, whatever the app around it looks like.
+    LaunchedEffect(Appearance.page) { ctrl.setPageTint(pageTintFor(Appearance.page)) }
 
-
-    val menu: @Composable () -> Unit = {
-        ReaderMenu(
-            ctrl = ctrl,
-            onAppearance = { appearanceOpen = true },
-            onSaveAs = { saveAs.launch(Export.suggestedName(ctrl.entry)) },
-            onShareAnnotated = {
-                scope.launch {
-                    try { Export.share(context, ctrl.exportAnnotated(), "application/pdf") }
-                    catch (e: Throwable) { snackbar.showSnackbar(e.message ?: "Export failed") }
-                }
-            },
-            onShareOriginal = { scope.launch { Export.shareOriginal(context, ctrl.entry) } },
-        )
-    }
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 720.dp
-        val settingsWide = maxWidth >= 600.dp
-        val ready = !ctrl.loading && ctrl.error == null
-        val docked = Appearance.toolbar == ToolbarStyle.DOCKED
-        val unified = docked && wide          // tablet: one bar with a tool strip
-        val compact = docked && !wide         // phone: slim title bar with a tool row under it
+    BoxWithConstraints(Modifier.fillMaxSize().background(theme.ground).clearOfSides()) {
         val density = LocalDensity.current
-        var topH by remember { mutableIntStateOf(0) }
-        var viewOrigin by remember { mutableStateOf(Offset.Zero) }
-        val panelDocked = wide && ctrl.panelOpen && !ctrl.cropOpen
-        val sheetOpen = ready && !docked && toolPanel != null
-        val scrubberShown = ctrl.chromeVisible && ready && !sheetOpen && !ctrl.notesWorkspace
-        ThemedBackground(theme)
+        val ready = !ctrl.loading && ctrl.error == null
+        val side = Appearance.toolSide
+        val onPage = ctrl.fullView == FullView.PAGE
+        val bars = ctrl.chromeVisible
+        val tools = bars && ready && !Appearance.toolsFolded
+        val nav = bars && ready && !Appearance.barFolded
+        val topH = statusStrip() + TopBarHeight + if (tools && side == ToolSide.TOP) RibbonHeight else 0.dp
+        val bottomH = androidStrip() + if (nav) NavBarHeight else 0.dp
+        val middle = maxHeight - topH - bottomH
+        val compact = if (side == ToolSide.TOP) maxWidth < 500.dp else middle < 512.dp
+        LaunchedEffect(tools) { if (!tools) toolPanel = null }
+        LaunchedEffect(bars, ready) { if (!bars) ctrl.sliderOpen = false }
 
-        Row(Modifier.fillMaxSize()) {
-            if (panelDocked) {
-                SidePanel(ctrl, compact = false, docked = true,
-                    modifier = Modifier.width(360.dp).padding(top = with(density) { topH.toDp() }))
-            }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    AndroidView(
-                        factory = { ctrl.view },
-                        modifier = Modifier.fillMaxSize().onGloballyPositioned { viewOrigin = it.positionInRoot() },
-                    )
-                    // ---------------- bottom of the page: back chip, search navigator, settings sheet, thumb bar, scrubber
-                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (ready) BackChip(ctrl, Modifier.padding(bottom = 10.dp))
-                        if (ctrl.searchResults.isNotEmpty() && !(ctrl.panelOpen && !wide) && !sheetOpen) {
-                            SearchNavigator(ctrl, Modifier.padding(bottom = 10.dp).then(if (scrubberShown) Modifier else Modifier.navigationBarsPadding()))
-                        }
-                        AnimatedVisibility(visible = sheetOpen, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-                            toolPanel?.let { p ->
-                                ToolSettingsSheet(ctrl, p, wide = settingsWide, onClose = { toolPanel = null }, modifier = Modifier.navigationBarsPadding())
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = scrubberShown,
-                            enter = slideInVertically { it } + fadeIn(),
-                            exit = slideOutVertically { it } + fadeOut(),
-                        ) { SmartScrubber(ctrl) }
+        val menu: @Composable () -> Unit = {
+            ReaderMenu(
+                ctrl = ctrl,
+                redoHere = compact,
+                onDisplay = { displayOpen = true },
+                onSaveAs = { saveAs.launch(Export.suggestedName(ctrl.entry)) },
+                onShareAnnotated = {
+                    scope.launch {
+                        try { Export.share(context, ctrl.exportAnnotated(), "application/pdf") }
+                        catch (e: Throwable) { snackbar.showSnackbar(e.message ?: "Export failed") }
                     }
-                    // ---------------- notes dock: over the bottom of the page, which keeps its size
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val dockMax = maxHeight - 40.dp
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = ctrl.notesWorkspace && ready,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            enter = slideInVertically { it } + fadeIn(),
-                            exit = slideOutVertically { it } + fadeOut(),
-                        ) {
-                            NotesDock(ctrl, dockMax, Modifier.onSizeChanged { ctrl.view.bottomObstruction = if (ctrl.notesWorkspace) it.height.toFloat() else 0f })
-                        }
-                        LaunchedEffect(ctrl.notesWorkspace) { if (!ctrl.notesWorkspace) ctrl.view.bottomObstruction = 0f }
-                    }
-                }
-            }
-        }
-
-        // ---------------- top: one bar (tablet), slim bar (phone) or the classic bar (floating rail)
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-            Column(Modifier.onSizeChanged { topH = it.height }) {
-                when {
-                    unified -> {
-                        UnifiedBar(ctrl, onClose = onClose, onToggleStrip = toggleStrip, menu = menu)
-                        if (ready && stripShown) ToolStrip(ctrl, openSettings = { toolPanel = if (toolPanel == it) null else it })
-                    }
-                    compact -> {
-                        AnimatedVisibility(
-                            visible = ctrl.chromeVisible,
-                            enter = slideInVertically { -it } + fadeIn(),
-                            exit = slideOutVertically { -it } + fadeOut(),
-                        ) { PhoneTopBar(ctrl, onClose = onClose, menu = menu) }
-                        if (ready) {
-                            PhoneToolRow(ctrl, onToggleStrip = toggleStrip,
-                                modifier = if (ctrl.chromeVisible) Modifier else Modifier.statusBarsPadding())
-                            if (stripShown) ToolStrip(ctrl, openSettings = { toolPanel = if (toolPanel == it) null else it })
-                        }
-                    }
-                    else -> AnimatedVisibility(
-                        visible = ctrl.chromeVisible,
-                        enter = slideInVertically { -it } + fadeIn(),
-                        exit = slideOutVertically { -it } + fadeOut(),
-                    ) { TopChrome(ctrl = ctrl, onClose = onClose, menu = menu) }
-                }
-            }
-            if (docked && ready) {
-                AnimatedVisibility(visible = toolPanel != null, enter = fadeIn() + slideInVertically { -it / 3 }, exit = fadeOut()) {
-                    toolPanel?.let { p -> ToolSettingsDrawer(ctrl, p, wide = settingsWide) { toolPanel = null } }
-                }
-            }
-        }
-
-        // ---------------- floating rail (lower half of an edge, where the holding hand rests)
-        if (ready && !docked) {
-            FloatingRail(
-                ctrl,
-                open = { toolPanel = it },
-                onDock = { toolPanel = null; Appearance.setToolbar(context, ToolbarStyle.DOCKED) },
-                onRight = Appearance.railOnRight,
-                onFlipSide = { Appearance.flipRail(context) },
-                modifier = Modifier
-                    .align(if (Appearance.railOnRight) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(horizontal = 12.dp)
-                    .offset(y = maxHeight * 0.1f),
+                },
+                onShareOriginal = { scope.launch { Export.shareOriginal(context, ctrl.entry) } },
             )
         }
 
-        // ---------------- navigation panel as an overlay (phones, and the floating-rail layout's narrow screens)
-        if (!wide) {
-            AnimatedVisibility(ctrl.panelOpen, enter = fadeIn(), exit = fadeOut()) {
-                Box(
-                    Modifier.fillMaxSize().background(Color(0x66000000))
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { ctrl.panelOpen = false },
-                )
+        // ---------------- the page, fitted between the bars that are showing
+        var viewOrigin by remember { mutableStateOf(Offset.Zero) }
+        val pad = with(density) {
+            floatArrayOf(
+                if (tools && side == ToolSide.LEFT) RibbonWidth.toPx() else 0f, if (bars) topH.toPx() else 0f,
+                if (tools && side == ToolSide.RIGHT) RibbonWidth.toPx() else 0f, if (bars) bottomH.toPx() else 0f,
+            )
+        }
+        LaunchedEffect(pad[0], pad[1], pad[2], pad[3]) { ctrl.view.setBars(pad[0], pad[1], pad[2], pad[3]) }
+        AndroidView(
+            factory = { ctrl.view },
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { viewOrigin = it.positionInRoot() },
+        )
+
+        // ---------------- top: title bar, then the tools or their handle
+        if (onPage) Column(Modifier.align(Alignment.TopCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedVisibility(bars, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+                ReaderTopBar(ctrl, onClose, menu)
             }
-            AnimatedVisibility(
-                visible = ctrl.panelOpen,
-                enter = slideInHorizontally { -it },
-                exit = slideOutHorizontally { -it },
-                modifier = Modifier.align(Alignment.CenterStart),
+            AnimatedVisibility(tools && side == ToolSide.TOP, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Ribbon(ctrl, ToolSide.TOP, compact, open = { toolPanel = it }, onFold = { Appearance.foldTools(context, true) })
+            }
+            if (bars && ready && side == ToolSide.TOP && Appearance.toolsFolded) Handle(Edge.TOP, "Show the writing tools") { Appearance.foldTools(context, false) }
+        }
+
+        // ---------------- tools at the side
+        if (onPage) Box(Modifier.fillMaxSize().padding(top = topH, bottom = bottomH)) {
+            for (s in listOf(ToolSide.LEFT, ToolSide.RIGHT)) {
+                val left = s == ToolSide.LEFT
+                val at = Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                // androidx.compose.animation's plain version, because the scopes of a box and a column meet here
+                androidx.compose.animation.AnimatedVisibility(
+                    tools && side == s, modifier = at.padding(vertical = 6.dp),
+                    enter = slideInHorizontally { if (left) -it else it } + fadeIn(), exit = slideOutHorizontally { if (left) -it else it } + fadeOut(),
+                ) { Ribbon(ctrl, s, compact, open = { toolPanel = it }, onFold = { Appearance.foldTools(context, true) }) }
+                if (bars && ready && side == s && Appearance.toolsFolded)
+                    Handle(if (left) Edge.LEFT else Edge.RIGHT, "Show the writing tools", at) { Appearance.foldTools(context, false) }
+            }
+            toolPanel?.let { p ->
+                val at = when (side) { ToolSide.TOP -> Alignment.TopCenter; ToolSide.LEFT -> Alignment.CenterStart; ToolSide.RIGHT -> Alignment.CenterEnd }
+                val beside = RibbonWidth + 8.dp
+                ToolSettingsCard(ctrl, p, onClose = { toolPanel = null }, Modifier.align(at).padding(
+                    start = if (side == ToolSide.LEFT) beside else 8.dp, end = if (side == ToolSide.RIGHT) beside else 8.dp, top = 8.dp, bottom = 8.dp))
+            }
+        }
+
+        // ---------------- over the lower end of the page: back, search matches, the page slider
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = (if (bars) bottomH else 0.dp) + 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (ready && onPage && !ctrl.notesWorkspace) {
+                BackChip(ctrl)
+                if (ctrl.searchResults.isNotEmpty()) SearchNavigator(ctrl, Modifier)
+                if (ctrl.sliderOpen && bars) SmartScrubber(ctrl)
+            }
+        }
+
+        // ---------------- notes dock: over the bottom of the page, which keeps its size
+        val dock = ctrl.notesWorkspace && ready && onPage
+        val strip = if (bars) androidStrip() else 0.dp
+        BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = strip)) {
+            val dockMax = maxHeight - 40.dp
+            androidx.compose.animation.AnimatedVisibility(
+                visible = dock,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
             ) {
-                SidePanel(ctrl, compact = true, modifier = Modifier.width(minOf(maxWidth * 0.9f, 420.dp)))
+                NotesDock(ctrl, dockMax, Modifier.onSizeChanged { ctrl.view.bottomObstruction = if (ctrl.notesWorkspace) it.height + with(density) { strip.toPx() } else 0f })
             }
+            LaunchedEffect(ctrl.notesWorkspace) { if (!ctrl.notesWorkspace) ctrl.view.bottomObstruction = 0f }
         }
 
         // ---------------- selection capsule / highlight popup / note composer
         val anchor = ctrl.overlayAnchor?.translate(viewOrigin.x.roundToInt(), viewOrigin.y.roundToInt())
-        if (anchor != null && !(ctrl.panelOpen && !wide) && ctrl.noteEditorFor == null && !ctrl.cropOpen && ctrl.wheelAt == null) {
+        val deleted: (TextHighlight) -> Unit = { removed ->
+            scope.launch {
+                val r = snackbar.showSnackbar("Passage deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                if (r == SnackbarResult.ActionPerformed) ctrl.restoreHighlight(removed)
+            }
+        }
+        if (anchor != null && onPage && ctrl.noteEditorFor == null && !ctrl.cropOpen && ctrl.wheelAt == null) {
             if (ctrl.selection != null && ctrl.selectionFinal) {
-                SelectionCapsule(ctrl, anchor) { scope.launch { snackbar.showSnackbar("Link to this passage copied") } }
+                SelectionCard(ctrl, anchor) { scope.launch { snackbar.showSnackbar("Link to this passage copied") } }
             } else if (ctrl.selection == null && ctrl.activeHighlightId != null && ctrl.activeHighlightId != ctrl.popupHiddenFor) {
-                HighlightPopup(ctrl, anchor) { removed ->
-                    scope.launch {
-                        val r = snackbar.showSnackbar("Highlight deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
-                        if (r == SnackbarResult.ActionPerformed) ctrl.restoreHighlight(removed)
-                    }
+                HighlightPopup(ctrl, anchor, deleted)
+            }
+        }
+
+        // ---------------- full views in the page's place
+        val barShown = if (onPage) nav && !dock else ready
+        if (ready && !onPage) {
+            val keyboard = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+            // Touches that no control takes must not reach the page underneath.
+            Box(Modifier.fillMaxSize().background(theme.ground).pointerInput(Unit) { detectTapGestures { } }.padding(bottom = maxOf(keyboard, androidStrip() + NavBarHeight))) {
+                when (ctrl.fullView) {
+                    FullView.CONTENTS -> ContentsView(ctrl)
+                    FullView.NOTES -> NotesView(ctrl, onDeleted = deleted)
+                    else -> SearchView(ctrl)
                 }
             }
         }
-        ctrl.noteEditorFor?.let { NoteComposer(ctrl, it, anchor) }
+
+        // ---------------- bottom: our bar or its handle, then Android's own strip
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (bars && ready && onPage && Appearance.barFolded && !dock) Handle(Edge.BOTTOM, "Show the bar with contents and notes") { Appearance.foldBar(context, false) }
+            AnimatedVisibility(barShown, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(), exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
+                ReaderNavBar(ctrl, onHide = if (onPage) ({ Appearance.foldBar(context, true) }) else null)
+            }
+            if (bars || !onPage) AndroidStrip()
+        }
+        ctrl.noteEditorFor?.let { NoteComposer(ctrl, it, if (onPage) anchor else null) }
 
         // ---------------- tool wheel at the pen tip
         ctrl.wheelAt?.let { at -> ToolWheel(ctrl, at + viewOrigin) { ctrl.wheelAt = null } }
@@ -392,7 +351,7 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         }
 
 
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomH + 72.dp))
     }
 
     if (ctrl.sourceOpen) SourceSheet(
@@ -400,113 +359,134 @@ fun ReaderScreen(entry: BookEntry, focusHighlightId: String? = null, onClose: ()
         style = ctrl.citeStyle, onStyle = ctrl::chooseCiteStyle, thumb = { ctrl.thumb(it) },
     ) { s -> ctrl.sourceOpen = false; if (s != ctrl.source) ctrl.setSource(s) }
     if (ctrl.notesExportOpen) NotesExportSheet(ctrl) { message -> ctrl.notesExportOpen = false; if (message != null) scope.launch { snackbar.showSnackbar(message) } }
-    if (appearanceOpen) AppearanceSheet { appearanceOpen = false }
+    if (displayOpen) DisplaySheet(if (ctrl.isEpub) TextSize(ctrl.meta.em) { ctrl.setFontSize(it) } else null) { displayOpen = false }
 }
 
-// ====================================================================== top bar
+// ====================================================================== bottom bar and menu
+
+private val ReaderNav = listOf(
+    NavItem("Page", Ph.Page, Ph.PageFill), NavItem("Contents", Ph.Contents, Ph.ContentsFill), NavItem("Notes", Ph.Notes, Ph.NotesFill),
+)
 
 @Composable
-private fun TopChrome(ctrl: ReaderController, onClose: () -> Unit, menu: @Composable () -> Unit) {
-    val chapter = ctrl.chapterFor(ctrl.page)
-    val theme = LocalAppTheme.current
-    Surface(color = theme.bar, contentColor = theme.text) {
-        Row(
-            Modifier.statusBarsPadding().fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, "Back to files") }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(ctrl.entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    chapter?.title ?: if (ctrl.pageCount > 0) "Page ${ctrl.page + 1} of ${ctrl.pageCount}" else "",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            IconButton(onClick = { ctrl.panelTab = app.margin.reader.reader.PanelTab.SEARCH; ctrl.panelOpen = true }) {
-                Icon(Icons.Filled.Search, "Search text")
-            }
-            IconButton(onClick = { ctrl.panelTab = app.margin.reader.reader.PanelTab.CONTENTS; ctrl.panelOpen = !ctrl.panelOpen }) {
-                Icon(Icons.Filled.List, "Contents, bookmarks and pages")
-            }
-            IconButton(onClick = { ctrl.toggleBookmark() }) {
-                Icon(
-                    if (ctrl.isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                    if (ctrl.isBookmarked) "Remove bookmark" else "Bookmark this page",
-                    tint = if (ctrl.isBookmarked) MaterialTheme.colorScheme.secondary else LocalIconTint(),
-                )
-            }
-            menu()
-        }
+private fun ReaderNavBar(ctrl: ReaderController, onHide: (() -> Unit)?) {
+    val views = listOf(FullView.PAGE, FullView.CONTENTS, FullView.NOTES)
+    NavBar(ReaderNav, views.indexOf(ctrl.fullView), onHide) { i ->
+        ctrl.sliderOpen = false
+        ctrl.clearSelection()
+        ctrl.fullView = views[i]
     }
 }
 
-/** The ⋮ menu, shared by all bar layouts. */
+private enum class MenuPart { MAIN, READING, SHARE }
+
+/** The menu: where the tools sit, how things look, and the less frequent jobs. Reading options and sharing open in place. */
 @Composable
 private fun ReaderMenu(
     ctrl: ReaderController,
-    onAppearance: () -> Unit,
+    redoHere: Boolean,
+    onDisplay: () -> Unit,
     onSaveAs: () -> Unit,
     onShareAnnotated: () -> Unit,
     onShareOriginal: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var menu by remember { mutableStateOf(false) }
+    val theme = LocalAppTheme.current
+    var open by remember { mutableStateOf(false) }
+    var part by remember { mutableStateOf(MenuPart.MAIN) }
     Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false); menu = false }
-            CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true); menu = false }
+        IconButton(onClick = { part = MenuPart.MAIN; open = true }) { Icon(Ph.More, "More options", tint = theme.text) }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            modifier = Modifier.width(292.dp), shape = RoundedCornerShape(20.dp), containerColor = theme.sheet, border = BorderStroke(1.dp, theme.line),
+        ) { ReaderMenuItems(ctrl, part, { part = it }, redoHere, { open = false }, onDisplay, onSaveAs, onShareAnnotated, onShareOriginal) }
+    }
+}
+
+@Composable
+private fun ReaderMenuItems(
+    ctrl: ReaderController, part: MenuPart, show: (MenuPart) -> Unit, redoHere: Boolean, close: () -> Unit,
+    onDisplay: () -> Unit, onSaveAs: () -> Unit, onShareAnnotated: () -> Unit, onShareOriginal: () -> Unit,
+) {
+    val context = LocalContext.current
+    @Composable
+    fun item(label: String, icon: ImageVector?, onClick: () -> Unit) = DropdownMenuItem(
+        text = { Text(label, fontSize = 16.sp) }, onClick = { close(); onClick() }, leadingIcon = icon?.let { { Icon(it, null, Modifier.size(22.dp)) } },
+    )
+    @Composable
+    fun group(label: String, icon: ImageVector, to: MenuPart) = DropdownMenuItem(
+        text = { Text(label, fontSize = 16.sp) }, onClick = { show(to) },
+        leadingIcon = { Icon(icon, null, Modifier.size(22.dp)) }, trailingIcon = { Icon(Ph.CaretRight, null, Modifier.size(18.dp)) },
+    )
+    @Composable
+    fun back(label: String) = DropdownMenuItem(
+        text = { Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }, onClick = { show(MenuPart.MAIN) }, leadingIcon = { Icon(Ph.CaretLeft, "Back", Modifier.size(20.dp)) },
+    )
+    when (part) {
+        MenuPart.MAIN -> {
+            Text("Writing tools", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToolSide.entries.forEach { s -> SideButton(s, s == Appearance.toolSide, Modifier.weight(1f)) { close(); Appearance.moveTools(context, s) } }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (redoHere && ctrl.canRedo) item("Redo", Ph.Redo) { ctrl.redo() }
+            item("Display", Ph.Display, onDisplay)
+            if (ctrl.canCrop) item("Crop pages", Ph.Crop) { ctrl.cropOpen = true }
+            item("Notes dock", Ph.Notes) { ctrl.notesWorkspace = true }
+            item("Source and page numbers", Ph.Quote) { ctrl.sourceOpen = true }
+            item("Export notes", Ph.Export) { ctrl.notesExportOpen = true }
+            group("Share file", Ph.Share, MenuPart.SHARE)
+            group("Reading and pen", Ph.Page, MenuPart.READING)
+        }
+        MenuPart.SHARE -> {
+            back("Share file")
+            if (ctrl.entry.format == BookFormat.PDF) {
+                item("Save PDF with annotations", Ph.Save, onSaveAs)
+                item("Share PDF with annotations", Ph.Share, onShareAnnotated)
+            }
+            item("Share original file", Ph.File, onShareOriginal)
+        }
+        MenuPart.READING -> {
+            back("Reading and pen")
+            CheckItem("Swipe page by page", !ctrl.meta.continuous) { ctrl.setContinuous(false) }
+            CheckItem("Scroll continuously", ctrl.meta.continuous) { ctrl.setContinuous(true) }
             HorizontalDivider()
-            DropdownMenuItem(text = { Text("Notes dock") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.notesWorkspace = true })
-            DropdownMenuItem(text = { Text("Source and page numbers…") }, onClick = { menu = false; ctrl.sourceOpen = true })
-            DropdownMenuItem(text = { Text("Export notes…") }, onClick = { menu = false; ctrl.notesExportOpen = true })
-            DropdownMenuItem(text = { Text("Appearance…") }, onClick = { menu = false; onAppearance() })
-            CheckItem("Floating toolbar", Appearance.toolbar == ToolbarStyle.FLOATING) {
-                Appearance.setToolbar(context, if (Appearance.toolbar == ToolbarStyle.FLOATING) ToolbarStyle.DOCKED else ToolbarStyle.FLOATING)
-                menu = false
-            }
-            if (ctrl.canCrop) {
-                DropdownMenuItem(text = { Text("Crop pages…") }, onClick = { menu = false; ctrl.panelOpen = false; ctrl.cropOpen = true })
-            }
             CheckItem("Note badges in the margin", ctrl.marginBadges) { ctrl.showMarginBadges(!ctrl.marginBadges) }
             var wheel by remember { mutableStateOf(Prefs.penButtonWheel(context)) }
             CheckItem("Pen button opens tool wheel", wheel) { wheel = !wheel; ctrl.setPenButtonWheel(wheel) }
             CheckItem("Draw with finger", ctrl.tools.fingerDraws) { ctrl.updateTools(ctrl.tools.copy(fingerDraws = !ctrl.tools.fingerDraws)) }
             var vol by remember { mutableStateOf(Prefs.volumeKeys(context)) }
             CheckItem("Volume keys turn pages", vol) { vol = !vol; Prefs.setVolumeKeys(context, vol) }
-            if (ctrl.entry.format == BookFormat.EPUB) {
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("Text size  ${ctrl.meta.em.roundToInt()}") },
-                    onClick = {},
-                    trailingIcon = {
-                        Row {
-                            IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em - 1f).coerceAtLeast(6f)) }) { Icon(Icons.Filled.KeyboardArrowDown, "Smaller text") }
-                            IconButton(onClick = { ctrl.setFontSize((ctrl.meta.em + 1f).coerceAtMost(24f)) }) { Icon(Icons.Filled.KeyboardArrowUp, "Larger text") }
-                        }
-                    },
-                )
-            }
-            HorizontalDivider()
-            if (ctrl.entry.format == BookFormat.PDF) {
-                DropdownMenuItem(text = { Text("Save PDF with annotations…") }, onClick = { menu = false; onSaveAs() })
-                DropdownMenuItem(text = { Text("Share PDF with annotations") }, onClick = { menu = false; onShareAnnotated() })
-            }
-            DropdownMenuItem(text = { Text("Share original file") }, onClick = { menu = false; onShareOriginal() })
         }
     }
 }
 
+/** A small picture of the screen with the tools at the top, left or right. */
 @Composable
-private fun LocalIconTint(): Color = MaterialTheme.colorScheme.onSurface
+private fun SideButton(side: ToolSide, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val theme = LocalAppTheme.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier.height(66.dp).clip(shape).background(if (on) theme.soft else theme.sheet).border(1.dp, if (on) theme.accent else theme.line, shape)
+            .semantics(mergeDescendants = true) { selected = on }
+            .clickable(role = Role.RadioButton, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+    ) {
+        Box(Modifier.size(width = 34.dp, height = 24.dp).border(1.5.dp, theme.text, RoundedCornerShape(5.dp)).padding(4.dp)) {
+            Box(
+                (if (side == ToolSide.TOP) Modifier.fillMaxWidth().height(4.dp) else Modifier.fillMaxHeight().width(4.dp))
+                    .align(if (side == ToolSide.RIGHT) Alignment.TopEnd else Alignment.TopStart).background(theme.accent, RoundedCornerShape(1.dp)),
+            )
+        }
+        Text(side.label, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = if (on) theme.onSoft else theme.text)
+    }
+}
 
 @Composable
 private fun CheckItem(label: String, checked: Boolean, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(label) },
+        text = { Text(label, fontSize = 16.sp) },
         onClick = onClick,
-        leadingIcon = { if (checked) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+        leadingIcon = { if (checked) Icon(Ph.Check, "On", Modifier.size(22.dp), tint = LocalAppTheme.current.accent) else Spacer(Modifier.size(22.dp)) },
     )
 }
 
@@ -526,16 +506,16 @@ private class AnchorPosition(private val anchor: IntRect, private val gap: Int, 
 }
 
 @Composable
-private fun AnchoredPopup(anchor: IntRect, content: @Composable () -> Unit) {
+internal fun AnchoredPopup(anchor: IntRect, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val gap = with(density) { 10.dp.roundToPx() }
-    val top = with(density) { 96.dp.roundToPx() }
+    val top = with(density) { 130.dp.roundToPx() }
     Popup(
         popupPositionProvider = remember(anchor) { AnchorPosition(anchor, gap, top) },
         properties = PopupProperties(focusable = false, dismissOnClickOutside = false, clippingEnabled = true),
     ) {
-        Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp, tonalElevation = 2.dp,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh) { content() }
+        val theme = LocalAppTheme.current
+        Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 8.dp, color = theme.sheet, contentColor = theme.text, border = BorderStroke(1.dp, theme.line)) { content() }
     }
 }
 
@@ -571,20 +551,20 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
                 )
             }
             if (ctrl.source.named) Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.FormatQuote, null, Modifier.size(18.dp), tint = theme.accent)
+                Icon(Ph.Quote, null, Modifier.size(18.dp), tint = theme.accent)
                 Spacer(Modifier.width(6.dp))
                 Text(ctrl.citationFor(h).annotated(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { ctrl.noteEditorFor = h.id }) {
-                    Icon(Icons.Filled.Comment, null, Modifier.size(18.dp))
+                    Icon(Ph.WriteNote, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (h.hasNote) "Edit note" else "Add note")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { ctrl.openNotesFor(h.id) }) { Icon(Icons.Filled.ViewAgenda, "Show in notes dock") }
-                IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Icons.Filled.ContentCopy, "Copy text") }
-                IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Icons.Filled.Delete, "Delete highlight") }
+                IconButton(onClick = { ctrl.openNotesFor(h.id) }) { Icon(Ph.Notes, "Show in notes dock") }
+                IconButton(onClick = { ctrl.copyText(h.text) }) { Icon(Ph.Copy, "Copy text") }
+                IconButton(onClick = { ctrl.deleteHighlight(h.id)?.let(onDeleted) }) { Icon(Ph.Trash, "Delete highlight") }
             }
         }
     }
@@ -595,20 +575,20 @@ private fun HighlightPopup(ctrl: ReaderController, anchor: IntRect, onDeleted: (
 @Composable
 private fun SearchNavigator(ctrl: ReaderController, modifier: Modifier) {
     Surface(modifier.widthIn(max = 420.dp), shape = RoundedCornerShape(50), shadowElevation = 6.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        color = LocalAppTheme.current.sheet, border = BorderStroke(1.dp, LocalAppTheme.current.line)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-            IconButton(onClick = { ctrl.prevHit() }) { Icon(Icons.Filled.KeyboardArrowUp, "Previous match") }
+            IconButton(onClick = { ctrl.prevHit() }) { Icon(Ph.CaretUp, "Previous match") }
             Text(
                 "“${ctrl.searchQuery.trim()}”  ${ctrl.activeHit + 1} of ${ctrl.searchResults.size}${if (ctrl.searching) "…" else ""}",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
-                    .clickable { ctrl.panelTab = app.margin.reader.reader.PanelTab.SEARCH; ctrl.panelOpen = true }
+                    .clickable { ctrl.fullView = FullView.SEARCH }
                     .padding(horizontal = 4.dp, vertical = 8.dp),
             )
-            IconButton(onClick = { ctrl.nextHit() }) { Icon(Icons.Filled.KeyboardArrowDown, "Next match") }
-            IconButton(onClick = { ctrl.clearSearch() }) { Icon(Icons.Filled.Close, "Close search") }
+            IconButton(onClick = { ctrl.nextHit() }) { Icon(Ph.CaretDown, "Next match") }
+            IconButton(onClick = { ctrl.clearSearch() }) { Icon(Ph.Close, "Close search") }
         }
     }
 }

@@ -2,7 +2,6 @@ package app.margin.reader.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,26 +23,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -103,7 +92,6 @@ import app.margin.reader.reader.ReaderController
 import app.margin.reader.pdf.MuDoc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -278,7 +266,7 @@ private fun PageNumbers(s: SourceInfo, change: (SourceInfo) -> Unit, pageCount: 
         val last = starts.maxBy { it.pdf }
         val next = (last.pdf + 1).coerceAtMost(pageCount)
         change(s.copy(starts = starts + PageStart(next, (s.copy(starts = starts).printed(next) ?: 1) + 1)))
-    }) { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Numbers jump later on") }
+    }) { Icon(Ph.Plus, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Numbers jump later on") }
     if (s.named) Text(buildAnnotatedString {
         append("A passage from page $startPage of the PDF is cited as ")
         append(Citations.inText(s, s.printed(startPage, false, false), style).annotated())
@@ -290,11 +278,11 @@ private fun Stepper(value: Int, min: Int, max: Int, what: String, change: (Int) 
     var text by remember { mutableStateOf("$value") }
     LaunchedEffect(value) { if (text.toIntOrNull() != value) text = "$value" }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { change((value - 1).coerceAtLeast(min)) }, enabled = value > min) { Icon(Icons.Filled.Remove, "Lower $what") }
+        IconButton(onClick = { change((value - 1).coerceAtLeast(min)) }, enabled = value > min) { Icon(Ph.Minus, "Lower $what") }
         OutlinedTextField(text, { t -> text = t.filter { it.isDigit() }.take(5); text.toIntOrNull()?.takeIf { it in min..max }?.let(change) },
             singleLine = true, modifier = Modifier.width(92.dp).semantics { contentDescription = what }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             isError = text.toIntOrNull()?.let { it in min..max } != true)
-        IconButton(onClick = { change((value + 1).coerceAtMost(max)) }, enabled = value < max) { Icon(Icons.Filled.Add, "Raise $what") }
+        IconButton(onClick = { change((value + 1).coerceAtMost(max)) }, enabled = value < max) { Icon(Ph.Plus, "Raise $what") }
     }
 }
 

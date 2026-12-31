@@ -12,14 +12,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -34,37 +31,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.BookmarkRemove
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Comment
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextDecoration
 import app.margin.reader.data.TextHighlight
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,7 +52,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -91,101 +66,74 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import app.margin.reader.data.Bookmark
 import app.margin.reader.pdf.OutlineNode
-import app.margin.reader.reader.PanelTab
+import app.margin.reader.reader.FullView
+import app.margin.reader.data.Categories
 import app.margin.reader.reader.ReaderController
 import kotlinx.coroutines.delay
 
-/**
- * One panel for everything navigational: contents, bookmarks, full-text search and page thumbnails.
- * It opens from the left so the non-writing hand can drive it while the pen stays on the page.
- */
-private fun tabIcon(tab: PanelTab) = when (tab) {
-    PanelTab.CONTENTS -> Icons.Filled.List
-    PanelTab.BOOKMARKS -> Icons.Filled.Bookmark
-    PanelTab.NOTES -> Icons.Filled.Comment
-    PanelTab.SEARCH -> Icons.Filled.Search
-    PanelTab.PAGES -> Icons.Filled.GridView
-}
+// Full views take the page's place: contents (with pages and bookmarks), notes, and search.
 
-private fun tabLabel(tab: PanelTab) = when (tab) {
-    PanelTab.CONTENTS -> "Contents"
-    PanelTab.BOOKMARKS -> "Marks"
-    PanelTab.NOTES -> "Notes"
-    PanelTab.SEARCH -> "Search"
-    PanelTab.PAGES -> "Pages"
-}
+/** Lists stay a comfortable width on a wide screen. */
+private val ViewWidth = 860.dp
 
 @Composable
-private fun TabContent(ctrl: ReaderController, afterNavigate: () -> Unit) {
-    when (ctrl.panelTab) {
-        PanelTab.CONTENTS -> ContentsTab(ctrl, afterNavigate)
-        PanelTab.BOOKMARKS -> BookmarksTab(ctrl, afterNavigate)
-        PanelTab.NOTES -> NotesTab(ctrl, afterNavigate)
-        PanelTab.SEARCH -> SearchTab(ctrl, afterNavigate)
-        PanelTab.PAGES -> PagesTab(ctrl, afterNavigate)
+private fun ViewBody(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxSize().background(LocalAppTheme.current.ground), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = ViewWidth).fillMaxSize()) { content() }
     }
 }
 
+private enum class ContentsPart(val label: String) { CHAPTERS("Chapters"), PAGES("Pages"), BOOKMARKS("Bookmarks") }
+
 @Composable
-fun SidePanel(ctrl: ReaderController, compact: Boolean, modifier: Modifier, docked: Boolean = false) {
-    if (docked) { DockedSidePanel(ctrl, modifier); return }
-    val afterNavigate: () -> Unit = { if (compact) ctrl.panelOpen = false }
-    Surface(modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(ctrl.entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                IconButton(onClick = { ctrl.panelOpen = false }) { Icon(Icons.Filled.Close, "Close panel") }
-            }
-            ScrollableTabRow(selectedTabIndex = ctrl.panelTab.ordinal, containerColor = MaterialTheme.colorScheme.surface, edgePadding = 0.dp) {
-                PanelTab.entries.forEach { tab ->
-                    Tab(
-                        selected = ctrl.panelTab == tab,
-                        onClick = { ctrl.panelTab = tab },
-                        icon = { Icon(tabIcon(tab), null) },
-                        text = { Text(tabLabel(tab), maxLines = 1) },
-                    )
+fun ContentsView(ctrl: ReaderController, modifier: Modifier = Modifier) {
+    var part by rememberSaveable { mutableStateOf(ContentsPart.CHAPTERS) }
+    val back = { ctrl.fullView = FullView.PAGE }
+    Column(modifier) {
+        ViewHeader("Contents", ctrl.entry.title, "Back to the page", back) {
+            IconButton(onClick = { ctrl.fullView = FullView.SEARCH }) { Icon(Ph.Search, "Search text") }
+        }
+        ViewBody(Modifier.weight(1f)) {
+            Column {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContentsPart.entries.forEach { p -> Chip(p.label, part == p) { part = p } }
+                }
+                when (part) {
+                    ContentsPart.CHAPTERS -> ContentsTab(ctrl, back)
+                    ContentsPart.PAGES -> PagesTab(ctrl, back)
+                    ContentsPart.BOOKMARKS -> BookmarksTab(ctrl, back)
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) { TabContent(ctrl, afterNavigate) }
         }
     }
 }
 
-/**
- * Tablet: the panel sits beside the page and pushes it aside instead of covering it, with its
- * sections in a slim rail. It stays open while you read and write.
- */
+/** Finding text in the document: the field sits in the header, the matches below it. */
 @Composable
-private fun DockedSidePanel(ctrl: ReaderController, modifier: Modifier) {
+fun SearchView(ctrl: ReaderController, modifier: Modifier = Modifier) {
+    val back = { ctrl.fullView = FullView.PAGE }
+    Column(modifier) {
+        ViewHeader("Search", ctrl.entry.title, "Back to the page", back) {}
+        ViewBody(Modifier.weight(1f)) { SearchTab(ctrl, back) }
+    }
+}
+
+/** White rounded card that runs to the bottom of a full view and scrolls inside. */
+@Composable
+private fun ListCard(content: @Composable () -> Unit) {
     val theme = LocalAppTheme.current
-    Surface(modifier.fillMaxHeight(), color = theme.sheet, contentColor = theme.text) {
-        Row(Modifier.navigationBarsPadding()) {
-            Column(
-                Modifier.width(68.dp).fillMaxHeight().background(theme.field).padding(top = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PanelTab.entries.forEach { tab ->
-                    val on = ctrl.panelTab == tab
-                    Column(
-                        Modifier.size(width = 56.dp, height = 58.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (on) theme.accent else Color.Transparent)
-                            .clickable { ctrl.panelTab = tab },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(tabIcon(tab), null, Modifier.size(22.dp), tint = if (on) theme.onAccent else theme.muted)
-                        Text(tabLabel(tab), style = MaterialTheme.typography.labelSmall, color = if (on) theme.onAccent else theme.muted, maxLines = 1)
-                    }
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(ctrl) {} }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(theme.line))
-        }
-    }
+    Surface(Modifier.fillMaxSize().padding(horizontal = 16.dp), shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), color = theme.sheet, contentColor = theme.text) { content() }
 }
 
 // ====================================================================== contents
@@ -229,40 +177,43 @@ private fun ContentsTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
         val idx = visible.indexOfFirst { it.id == currentId }
         if (idx > 2) listState.scrollToItem(idx - 2)
     }
-    Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { expanded = rows.filter { it.hasChildren }.map { it.id }.toSet() }) { Text("Expand all") }
-            TextButton(onClick = { expanded = rows.getOrNull(currentId)?.ancestors?.toSet() ?: emptySet() }) { Text("Collapse") }
-        }
-        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+    val nested = rows.any { it.hasChildren }
+    val theme = LocalAppTheme.current
+    ListCard {
+        LazyColumn(state = listState, contentPadding = PaddingValues(6.dp)) {
+            if (nested) item(key = "all") {
+                val open = rows.filter { it.hasChildren }.all { it.id in expanded }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { expanded = if (open) rows.getOrNull(currentId)?.ancestors?.toSet() ?: emptySet() else rows.filter { it.hasChildren }.map { it.id }.toSet() }) {
+                        Text(if (open) "Fold sections" else "Unfold sections")
+                    }
+                }
+            }
             items(visible, key = { it.id }) { r ->
                 val isCurrent = r.id == currentId
                 val open = r.id in expanded
                 Row(
-                    Modifier.fillMaxWidth()
-                        .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent)
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (isCurrent) theme.soft else Color.Transparent)
                         .clickable(enabled = r.node.page >= 0) { ctrl.goTo(r.node.page); afterNavigate() }
-                        .padding(start = (4 + r.node.depth.coerceAtMost(6) * 16).dp, end = 16.dp),
+                        .padding(start = ((if (nested) 0 else 14) + r.node.depth.coerceAtMost(6) * 20).dp, end = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (r.hasChildren) {
                         IconButton(onClick = { expanded = if (open) expanded - r.id else expanded + r.id }) {
-                            Icon(Icons.Filled.ChevronRight, if (open) "Collapse" else "Expand",
-                                modifier = Modifier.rotate(if (open) 90f else 0f))
+                            Icon(if (open) Ph.CaretDown else Ph.CaretRight, if (open) "Fold this section" else "Unfold this section", Modifier.size(20.dp), tint = theme.muted)
                         }
-                    } else Spacer(Modifier.width(48.dp))
+                    } else if (nested) Spacer(Modifier.width(48.dp))
+                    val color = if (isCurrent) theme.onSoft else theme.text
                     Text(
                         r.node.title,
-                        style = if (r.node.depth == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isCurrent) FontWeight.Bold else null,
-                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        fontSize = if (r.node.depth == 0) 17.sp else 16.sp, lineHeight = 22.sp,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else null, color = color,
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                        modifier = Modifier.weight(1f).padding(vertical = 11.dp),
                     )
-                    if (r.node.page >= 0) {
-                        Text("${r.node.page + 1}", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
-                    }
+                    if (r.node.page >= 0) Text("${r.node.page + 1}", fontSize = 16.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                        color = if (isCurrent) color else theme.muted, modifier = Modifier.padding(start = 12.dp))
                 }
             }
         }
@@ -275,26 +226,26 @@ private fun ContentsTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
 private fun BookmarksTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
     var renaming by remember { mutableStateOf<Bookmark?>(null) }
     Column {
-        FilledTonalButton(onClick = { ctrl.toggleBookmark() }, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-            Icon(if (ctrl.isBookmarked) Icons.Filled.BookmarkRemove else Icons.Filled.BookmarkAdd, null)
+        FilledTonalButton(onClick = { ctrl.toggleBookmark() }, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).height(48.dp)) {
+            Icon(if (ctrl.isBookmarked) Ph.BookmarkFill else Ph.Bookmark, null)
             Spacer(Modifier.width(8.dp))
             Text(if (ctrl.isBookmarked) "Remove bookmark on page ${ctrl.page + 1}" else "Bookmark page ${ctrl.page + 1}")
         }
         val marks = ctrl.meta.bookmarks
         if (marks.isEmpty()) {
-            EmptyHint("No bookmarks yet.\nTap the ribbon in the top bar to mark the page you're on — it's named after its chapter automatically.")
+            EmptyHint("No bookmarks yet.\nTap the bookmark in the top bar to keep the page you are on. It gets the name of its chapter.")
         } else {
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+            ListCard { LazyColumn(contentPadding = PaddingValues(6.dp)) {
                 items(marks, key = { it.id }) { b ->
                     val isHere = b.page == ctrl.page
                     Row(
-                        Modifier.fillMaxWidth()
-                            .background(if (isHere) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent)
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (isHere) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                             .clickable { ctrl.goTo(b.page); afterNavigate() }
                             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Bookmark, null, tint = MaterialTheme.colorScheme.secondary)
+                        Icon(Ph.BookmarkFill, null, tint = LocalAppTheme.current.bookmark)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
                             Text(b.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             val chapter = ctrl.chapterFor(b.page)?.title
@@ -304,11 +255,11 @@ private fun BookmarksTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconButton(onClick = { renaming = b }) { Icon(Icons.Filled.Edit, "Rename bookmark") }
-                        IconButton(onClick = { ctrl.deleteBookmark(b) }) { Icon(Icons.Filled.Delete, "Delete bookmark") }
+                        IconButton(onClick = { renaming = b }) { Icon(Ph.Edit, "Rename bookmark") }
+                        IconButton(onClick = { ctrl.deleteBookmark(b) }) { Icon(Ph.Trash, "Delete bookmark") }
                     }
                 }
-            }
+            } }
         }
     }
     renaming?.let { b ->
@@ -326,90 +277,106 @@ private fun BookmarksTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
 // ====================================================================== notes
 
 /**
- * Every text-marker highlight that has a note (or, optionally, all highlights), in reading order.
- * Each entry links straight back to its passage in the document.
+ * Every saved passage under the heading of its chapter, in reading order: category and page, your note,
+ * then the passage. A tap goes to its place on the page.
  */
 @Composable
-private fun NotesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
-    var onlyNotes by remember { mutableStateOf(true) }
-    var confirmDelete by remember { mutableStateOf<TextHighlight?>(null) }
+fun NotesView(ctrl: ReaderController, modifier: Modifier = Modifier, onDeleted: (TextHighlight) -> Unit = {}) {
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }   // null = all, "" = no category, else its name
+    var onlyNotes by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editCats by remember { mutableStateOf(false) }
     val all = ctrl.sortedHighlights()
-    val withNotes = all.filter { it.hasNote }
-    val list = if (onlyNotes) withNotes else all
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = onlyNotes, onClick = { onlyNotes = true }, label = { Text("Notes  ${withNotes.size}") })
-            Spacer(Modifier.width(8.dp))
-            FilterChip(selected = !onlyNotes, onClick = { onlyNotes = false }, label = { Text("All highlights  ${all.size}") })
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { ctrl.notesWorkspace = true; ctrl.panelOpen = false }, enabled = all.isNotEmpty()) { Text("Open dock") }
-            IconButton(onClick = { ctrl.shareNotes(onlyNotes) }, enabled = list.isNotEmpty()) {
-                Icon(Icons.Filled.Share, "Share notes with links")
-            }
+    val q = if (searching) query.trim() else ""
+    val list = all.filter { h ->
+        (!onlyNotes || h.hasNote) && (filter == null || ctrl.tagFor(h) == filter) && (q.isEmpty() || h.text.contains(q, true) || h.note.contains(q, true))
+    }
+    Column(modifier) {
+        ViewHeader("Notes", ctrl.entry.title, "Back to the page", { ctrl.fullView = FullView.PAGE }) {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }, enabled = all.isNotEmpty()) { Icon(if (searching) Ph.Close else Ph.Search, if (searching) "Close search" else "Search notes") }
+            IconButton(onClick = { ctrl.notesExportOpen = true }, enabled = all.isNotEmpty()) { Icon(Ph.Export, "Export notes") }
         }
-        if (list.isEmpty()) {
-            EmptyHint(
-                if (onlyNotes && all.isNotEmpty()) "None of your highlights has a note yet.\nTap a highlight in the document and choose Add note."
-                else "Mark text with the text marker (or long-press a word), then tap the mark to add a note. Notes are collected here with a link back to their passage."
-            )
-        } else {
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(list, key = { it.id }) { h ->
-                    NoteCard(
-                        ctrl, h,
-                        onOpen = { ctrl.focusHighlight(h.id); afterNavigate() },
-                        onEdit = { ctrl.noteEditorFor = h.id },
-                        onDelete = { if (h.hasNote) confirmDelete = h else ctrl.deleteHighlight(h.id) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        ViewBody(Modifier.weight(1f)) {
+            Column {
+                if (searching) FilterField(query, "Search notes") { query = it }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("All", filter == null && !onlyNotes) { filter = null; onlyNotes = false }
+                    Categories.list.distinctBy { it.name }.forEach { c -> Chip(c.name, filter == c.name, dot = Color(c.color)) { filter = if (filter == c.name) null else c.name } }
+                    if (all.any { ctrl.tagFor(it).isBlank() }) Chip("Untagged", filter == "") { filter = if (filter == "") null else "" }
+                    Chip("With notes", onlyNotes) { onlyNotes = !onlyNotes }
+                    Chip("Edit categories", false, icon = Ph.Edit) { editCats = true }
+                }
+                if (list.isEmpty()) EmptyHint(
+                    if (all.isEmpty()) "Select text on a page and pick a category or Note. Everything you save collects here."
+                    else "Nothing matches.",
+                ) else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    var last: String? = null
+                    for (h in list) {
+                        val chapter = ctrl.chapterFor(h.page)?.title ?: ""
+                        if (chapter.isNotBlank() && chapter != last) item(key = "chapter:" + h.id) {
+                            Text(chapter, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.text, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        last = chapter
+                        item(key = h.id) {
+                            PassageCard(
+                                h, category = ctrl.tagFor(h), place = "Page ${h.page + 1}",
+                                onOpen = { ctrl.fullView = FullView.PAGE; ctrl.focusHighlight(h.id) },
+                                onEdit = { ctrl.noteEditorFor = h.id },
+                                onCopy = { ctrl.copyText(h.text) },
+                                onDelete = { ctrl.deleteHighlight(h.id)?.let(onDeleted) },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-    confirmDelete?.let { h ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete highlight and note?") },
-            text = { Text(h.note, maxLines = 6, overflow = TextOverflow.Ellipsis) },
-            confirmButton = { TextButton(onClick = { ctrl.deleteHighlight(h.id); confirmDelete = null }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
-        )
+    if (editCats) CategoryEditor { editCats = false }
+}
+
+/** One saved passage. Without the editing actions (in the library) it only opens. */
+@Composable
+internal fun PassageCard(
+    h: TextHighlight, category: String, place: String, modifier: Modifier = Modifier,
+    onOpen: () -> Unit, onEdit: (() -> Unit)? = null, onCopy: (() -> Unit)? = null, onDelete: (() -> Unit)? = null,
+) {
+    val theme = LocalAppTheme.current
+    var menu by remember { mutableStateOf(false) }
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = theme.sheet, contentColor = theme.text) {
+        Column(Modifier.clickable(onClick = onOpen).padding(start = 16.dp, end = 16.dp, top = if (onEdit != null) 4.dp else 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(14.dp).background(Color(h.color), CircleShape))
+                Spacer(Modifier.width(8.dp))
+                if (category.isNotBlank()) { Text(category, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1); Spacer(Modifier.width(8.dp)) }
+                Text(place, fontSize = 14.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (onEdit != null) Box {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.offset(x = 12.dp).size(40.dp)) { Icon(Ph.Dots, "Edit, copy or delete", tint = theme.muted) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(if (h.hasNote) "Edit note" else "Add note") }, leadingIcon = { Icon(Ph.WriteNote, null) }, onClick = { menu = false; onEdit() })
+                        if (onCopy != null) DropdownMenuItem(text = { Text("Copy passage") }, leadingIcon = { Icon(Ph.Copy, null) }, onClick = { menu = false; onCopy() })
+                        if (onDelete != null) DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Ph.Trash, null) }, onClick = { menu = false; onDelete() })
+                    }
+                }
+            }
+            if (h.hasNote) Text(h.note, fontSize = 17.sp, lineHeight = 24.sp)
+            Text("“${h.text}”", fontFamily = FontFamily.Serif, fontSize = 16.sp, lineHeight = 23.sp, color = theme.muted, maxLines = 12, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
 @Composable
-private fun NoteCard(ctrl: ReaderController, h: TextHighlight, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(Color(h.color), RoundedCornerShape(2.dp)))
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(
-                "“${h.text}”", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(onClick = onOpen),
-            )
-            if (h.hasNote) {
-                Text(h.note, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp).clickable(onClick = onEdit))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // The hyperlink back to the passage.
-                Row(
-                    Modifier.weight(1f).clickable(onClick = onOpen).padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.Link, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
-                    val chapter = ctrl.chapterFor(h.page)?.title
-                    Text(
-                        "Page ${h.page + 1}" + if (chapter != null) " · $chapter" else "",
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                        textDecoration = TextDecoration.Underline, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, if (h.hasNote) "Edit note" else "Add note") }
-                IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete highlight") }
-            }
-        }
-    }
+internal fun FilterField(value: String, hint: String, onChange: (String) -> Unit) {
+    val theme = LocalAppTheme.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (value.isEmpty()) focus.requestFocus() }
+    OutlinedTextField(
+        value, onChange, singleLine = true, placeholder = { Text(hint) }, leadingIcon = { Icon(Ph.Search, null) },
+        trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Ph.Close, "Clear") } },
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = theme.sheet, focusedContainerColor = theme.sheet, unfocusedBorderColor = theme.line),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp).focusRequester(focus),
+    )
 }
 
 // ====================================================================== search
@@ -433,14 +400,16 @@ private fun SearchTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
             value = ctrl.searchQuery,
             onValueChange = { ctrl.searchQuery = it },
             placeholder = { Text("Find in document") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            leadingIcon = { Icon(Ph.Search, null) },
             trailingIcon = {
-                if (ctrl.searchQuery.isNotEmpty()) IconButton(onClick = { ctrl.clearSearch(); lastRun = "" }) { Icon(Icons.Filled.Close, "Clear") }
+                if (ctrl.searchQuery.isNotEmpty()) IconButton(onClick = { ctrl.clearSearch(); lastRun = "" }) { Icon(Ph.Close, "Clear") }
             },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { lastRun = ctrl.searchQuery.trim(); ctrl.runSearch(); keyboard?.hide() }),
-            modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus),
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = LocalAppTheme.current.sheet, focusedContainerColor = LocalAppTheme.current.sheet, unfocusedBorderColor = LocalAppTheme.current.line),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus),
         )
         if (ctrl.searching) LinearProgressIndicator(progress = { ctrl.searchProgress }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         val results = ctrl.searchResults
@@ -456,7 +425,7 @@ private fun SearchTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
         }
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (results.isNotEmpty()) ListCard { LazyColumn(contentPadding = PaddingValues(6.dp)) {
             itemsIndexed(results, key = { _, h -> "${h.page}:${h.indexOnPage}" }) { i, hit ->
                 if (i == 0 || results[i - 1].page != hit.page) {
                     val chapter = ctrl.chapterFor(hit.page)?.title
@@ -468,7 +437,7 @@ private fun SearchTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
                     )
                 }
                 val active = i == ctrl.activeHit
-                val highlight = MaterialTheme.colorScheme.secondaryContainer
+                val highlight = if (LocalAppTheme.current.isDark) Color(0xFF6B5510) else Color(0xFFFFE27A)
                 val text = remember(hit, highlight) {
                     buildAnnotatedString {
                         val s = hit.snippet.ifEmpty { "Match on page ${hit.page + 1}" }
@@ -481,21 +450,21 @@ private fun SearchTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
                 }
                 Text(
                     text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else Color.Transparent)
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .clickable { ctrl.selectHit(i); keyboard?.hide(); afterNavigate() }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
-        }
+        } }
     }
 }
 
 // ====================================================================== pages
 
-private enum class PageFilter(val label: String) { ALL("All"), BOOKMARKED("Bookmarked"), ANNOTATED("Annotated") }
+private enum class PageFilter(val label: String) { ALL("All"), BOOKMARKED("Bookmarked"), ANNOTATED("With handwriting") }
 
 @Composable
 private fun PagesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
@@ -513,7 +482,7 @@ private fun PagesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
         if (idx > 0) gridState.scrollToItem(idx)
     }
     Column {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageFilter.entries.forEach { f ->
                 FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) })
@@ -522,9 +491,9 @@ private fun PagesTab(ctrl: ReaderController, afterNavigate: () -> Unit) {
         if (pages.isEmpty()) {
             EmptyHint(if (filter == PageFilter.BOOKMARKED) "No bookmarked pages yet." else "No pages with pen or highlighter marks yet.")
         } else LazyVerticalGrid(
-            columns = GridCells.Adaptive(96.dp),
+            columns = GridCells.Adaptive(110.dp),
             state = gridState,
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -550,7 +519,7 @@ private fun PageThumb(ctrl: ReaderController, page: Int, current: Boolean, bookm
         ) {
             img?.let { Image(it, "Page ${page + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             if (bookmarked) {
-                Icon(Icons.Filled.Bookmark, "Bookmarked", tint = MaterialTheme.colorScheme.secondary,
+                Icon(Ph.BookmarkFill, "Bookmarked", tint = Themes.Light.bookmark,
                     modifier = Modifier.align(Alignment.TopEnd).size(20.dp))
             }
             if (inked) {

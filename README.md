@@ -25,7 +25,7 @@ FOSS has had an ergonomics problem for decades: the code underneath is solid, bu
 | [MuPDF](https://mupdf.com) | Artifex Software | AGPL-3.0 | [mupdf.com](https://mupdf.com) (commercial licensing funds its development) |
 | [Jetpack Compose & AndroidX](https://developer.android.com/jetpack) | Google and the Android Open Source Project | Apache-2.0 | — |
 | [Kotlin](https://kotlinlang.org) & [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | JetBrains and contributors | Apache-2.0 | — |
-| [Material Design icons](https://github.com/google/material-design-icons) | Google | Apache-2.0 | — |
+| [Phosphor Icons](https://phosphoricons.com) | Helena Zhang, Tobias Fried and contributors | MIT | [phosphoricons.com](https://phosphoricons.com) |
 
 TrueScribe's own source code is MIT-licensed. Because the app links MuPDF, a built APK as a whole is distributed under the AGPL-3.0.
 
@@ -57,20 +57,22 @@ TrueScribe's own source code is MIT-licensed. Because the app links MuPDF, a bui
 - **Note badges in the margin**: every passage with a note gets a small badge in its highlight colour beside the page. Tap it to read the note without leaving the page. Can be turned off in the ⋮ menu.
 - **Note categories you name yourself**: each category is a highlight colour with your name for it ("Exam", "Look up later", "Quote"…). Add, rename, recolour and delete them from the notes view (*Edit categories…*) or a mark's popup, where you can also move a mark to another category.
 - Tap any mark to change its colour, add or edit a note, copy it or delete it (with Undo).
-- **Notes** tab: every annotated passage with its note, in reading order. Each entry has a link back to its exact spot in the document. You can share all notes as Markdown, and the links in the shared text (`truescribe://note/…`) open the app at the passage.
-- **Notes dock** (⋮ → *Notes dock*, Notes tab → *Open dock*, or the dock button in a mark's popup): a sheet over the bottom of the page, so the page keeps its full size. **Half** shows this page's notes as a row of cards; **Tall** shows every note with category filters and export as **Markdown, CSV or an Anki import file** (passage on the front, note on the back, tags from the category names). Drag or tap the grip to switch, drag down from Half or tap × to close it completely. Tap a note and the page jumps to its passage, placed above the dock.
-- **Quotations for papers**: every passage you save, with or without a note, can be quoted. ⋮ → *Source and page numbers…* takes the source's details (MLA 9, APA 7 or Chicago; a pasted citation, BibTeX or RIS is read into the fields) and the printed page the PDF starts at, also for scans with two book pages side by side or numbers that jump. You enter the source once per file, and every passage then carries its own citation, also in the notes exports.
+- **Notes** (bottom bar): a full view of every saved passage under the heading of its chapter, with its category, page and note. Filter by category, search, edit or delete; tap a passage to go to its place on the page. Links in exported notes (`truescribe://note/…`) open the app at the passage.
+- **Notes dock** (⋮ → *Notes dock*, or the notes button in a mark's popup): a sheet over the bottom of the page, so the page keeps its full size. **Half** shows this page's notes as a row of cards; **Tall** shows every note with category filters and export as **Markdown, CSV or an Anki import file** (passage on the front, note on the back, tags from the category names). Drag or tap the grip to switch, drag down from Half or tap × to close it completely. Tap a note and the page jumps to its passage, placed above the dock.
+- **Quotations for papers**: every passage you save, with or without a note, can be quoted. ⋮ → *Source and page numbers* takes the source's details (MLA 9, APA 7 or Chicago; a pasted citation, BibTeX or RIS is read into the fields) and the printed page the PDF starts at, also for scans with two book pages side by side or numbers that jump. You enter the source once per file, and every passage then carries its own citation, also in the notes exports.
 - **Export notes** (⋮) from one or more files as a `.quotes` file for CleanOffice, where they can be sorted by source or by category, or as plain text or Markdown.
 
-**Toolbar, docked or floating** (switch any time with the ⋮ menu, the rail's dock button or Appearance)
-- **Docked, tablet:** the top bar and the tools are **one 60 dp bar**: back, the side panel and the file (title and page) on the left, the four tools in the middle, undo / redo / bookmark / search / ⋮ on the right. A thin **tool strip** underneath shows only what the current tool needs: its presets, thickness in − / + steps, the straight-line toggle, or "Clear page" for the eraser. Tap the active tool again to hide or show the strip; tap the active preset or the slider icon to open the full settings drawer.
-- **Docked, phone:** a slim title bar, with the tools in their own row right under it and the tool strip below that. Everything stays at the top.
+**Writing tools at the top, left or right** (⋮ → *Writing tools*)
+- One ribbon holds pen, highlighter, eraser and text selection, the current tool's three colours and its thickness, undo and redo. Narrow screens show one colour, and redo moves into the ⋮ menu. Tap the active tool, its colour or the thickness for the full settings.
+- The caret **folds the ribbon away**. A small grey handle stays at that edge: tap it or pull it to bring the tools back. The page always fits into the space that is left.
+- **Bottom bar**: *Page*, *Contents* and *Notes*. It folds away the same way, and Android's own bar keeps a separate strip below it.
+- **Tapping the page** hides everything, handles included; tapping again brings it back. While you are zoomed in, the text stays exactly where it is.
 - **Tool settings** open as a card: the three preset slots, the pen and highlighter drawn in their current colours (tap one to switch), **thickness** and **opacity** sliders with − / + and the value in the thumb, the straight-line switch, and **strong colours** on two pages plus a **custom colour** picker. Pastel colours from older versions are swapped for their strong twins.
-- **Floating:** a rail on the lower left or right edge, where the hand holding the tablet rests (tap the grip to switch sides). Presets fan out beside the active tool, and settings open as a bottom sheet.
 
-**Themes**: nine themes with soft gradients and a light scatter of stars. Three are light (Peach Dawn, Mint Breeze, Lilac Cloud), three dark (Midnight Lilac, Deep Sea, Plum Dusk) and three true black for OLED screens (Black Lilac, Black Lagoon, Black Ember).
-- The page colour (Auto / White / Black) is set separately from the theme.
-- "Follow system dark mode" pairs a day theme with a night theme.
+**Display** (⋮ → *Display*): one plain light and one plain dark look, made for reading.
+- The **page is white by default, also in dark mode**. Cream and black pages are a choice of their own.
+- The app around the page follows Android's setting, or stays light or dark.
+- Text size for EPUBs.
 
 **Page cropping (PDF)**: crop one page, copy the crop to all, odd or even pages, fine-tune any page on its own, then apply everything at once.
 - Crop by dragging the frame, with 1 % steppers, or with Fit to content.
@@ -78,22 +80,19 @@ TrueScribe's own source code is MIT-licensed. Because the app links MuPDF, a bui
 
 **Presets**: the pen and highlighter each have three presets that apply to all your documents. Tap a preset dot to use it. Tap it again, or long-press it, to edit its colour and thickness.
 
-**Navigation**: one panel on the left, so the hand that isn't holding the pen can use it. On tablets it sits **beside the page and pushes it aside** instead of covering it, with its sections in a slim rail, and it can stay open while you read and write. On phones it slides over the page.
-- **Notes**: your marked passages and notes, each with a link back to the text (see above).
-- **Contents**: a collapsible outline tree. The current chapter is highlighted and scrolled into view, with Expand all / Collapse buttons.
-- **Marks (bookmarks)**: tap the ribbon in the top bar to bookmark a page. Each bookmark is named after its chapter automatically, and you can rename or delete it. Bookmarked pages show a ribbon on the page itself.
-- **Search**: full-text search of searchable PDFs and EPUBs as you type. Results are grouped by page, with chapter names and highlighted snippets. A floating "3 of 27 ▲▼" bar lets you step through matches while reading.
-- **Pages**: a thumbnail grid you can filter to All, Bookmarked or Annotated pages.
-- **Smart page scrubber**: chapters split the track (the current one is tinted), and bookmarks, notes and search hits sit as markers above it. Tap a marker to jump there. While you drag, a bubble previews the page, with its chapter and note.
+**Navigation**
+- **Contents** (bottom bar): a full view with *Chapters* (an outline that folds, with the current chapter marked), *Pages* (thumbnails, all, bookmarked or with handwriting) and *Bookmarks*.
+- **Bookmarks**: tap the bookmark in the top bar. Each one is named after its chapter automatically, and you can rename or delete it. Bookmarked pages show a ribbon on the page itself.
+- **Search**: full-text search of searchable PDFs and EPUBs as you type. Results are grouped by page, with chapter names and highlighted snippets. A floating "3 of 27" bar lets you step through matches while reading.
+- **Page slider** (tap the page number in the title): chapters split the track (the current one is tinted), and bookmarks, notes and search hits sit as markers above it. Tap a marker to jump there. While you drag, a bubble previews the page, with its chapter and note.
 - **Back chip**: after any jump (contents, a note, a search hit, the scrubber) a "Back to page N" chip takes you back where you were; tap it again to hop forward. It disappears once you read on.
 - Volume-key page turning, and a choice of swiping page by page or scrolling continuously.
-- Dark pages, and an EPUB text size setting.
 
 **File library (the home screen)**
-- **Home** opens on what you were doing: a **Continue reading** card with your progress, your last note in that file and a *Resume on page N* button, plus the next two recent files.
-- **Recent notes** from all your files. Tap one to open the file at that passage.
-- **Collections** (e.g. Lectures, Papers, Books): make one with *+ New collection*, add files from a file's ⋮ menu → *Collections…*, long-press a collection to rename or delete it. A file can be in several.
-- Favorites, Annotated and All files views, sorting (last opened, date added, title) and a grid or list layout.
+- **Files**: a *Continue reading* card, filters for favourites and files with notes, and your files as covers or as a list. Search finds titles and notes.
+- **Notes**: the saved passages of all your files in one list. Tap one to open the file there.
+- **Collections** (e.g. Lectures, Papers, Books): add files from a file's ⋮ menu → *Collections…*, long-press a collection to rename or delete it. A file can be in several.
+- Sorting (last opened, date added, title) and a grid or list layout.
 - **One search for titles and notes**: matching notes from every file show above the matching files.
 - Reading progress shown on each item.
 - Star any file to make it a favorite. Long-press a file to rename, share, export or delete it.
@@ -139,10 +138,11 @@ app/src/main/java/app/margin/reader/
   data/Export.kt           merge-on-export, share, save-as
   reader/ReaderView.kt     page surface: layout, tiled hi-res zoom, gestures, stylus ink, straight lines, note badges
   reader/ReaderController.kt  per-document state: bookmarks, search, autosave
-  ui/LibraryScreen.kt      library home: continue reading, collections, recent notes, search
+  ui/LibraryScreen.kt      library: files, collections, notes of all files, search
   ui/ReaderScreen.kt       reader layout, ⋮ menu, highlight popup
-  ui/ReadingBars.kt        one bar + tool strip, thumb bar, smart scrubber, Back chip, tool wheel,
-                           selection capsule, note composer, notes dock
-  ui/Toolbar.kt            floating rail, tool settings
-  ui/ReaderPanel.kt        Contents / Marks / Notes / Search / Pages panel (overlay or docked)
+  ui/ReadingBars.kt        top bar, page slider, Back chip, tool wheel, selection card, note composer, notes dock
+  ui/Toolbar.kt            the ribbon (top, left or right), tool settings
+  ui/Bars.kt               bottom bar, Android's strip, view headers, chips, fold handles
+  ui/FullViews.kt          Contents (chapters, pages, bookmarks), Notes and Search
+  ui/Theme.kt              light and dark colours, display choices; ui/Ph.kt the icons
 ```

@@ -28,10 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,7 +86,7 @@ private fun rgbOf(c: Int) = c and 0x00FFFFFF
  * with − / +, the line switch, and strong colours on two pages plus a custom colour.
  */
 @Composable
-fun ToolSettingsContent(ctrl: ReaderController, panel: ToolPanel, twoColumns: Boolean, onDone: () -> Unit) {
+fun ToolSettingsContent(ctrl: ReaderController, panel: ToolPanel, onDone: () -> Unit) {
     val theme = LocalAppTheme.current
     val t = ctrl.tools
     val k = panel.kind
@@ -125,7 +121,7 @@ fun ToolSettingsContent(ctrl: ReaderController, panel: ToolPanel, twoColumns: Bo
                 Modifier.size(40.dp).clip(CircleShape).background(theme.field)
                     .semantics { contentDescription = "Close" }.clickable(role = Role.Button, onClick = onDone),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, null, tint = theme.text, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Ph.Close, null, tint = theme.text, modifier = Modifier.size(20.dp)) }
         }
 
         when (k) {
@@ -309,7 +305,7 @@ private fun StepSlider(
     val v = snap(value)
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { change(snap(v - step)) }, enabled = v > min) {
-            Text("—", fontSize = 20.sp, color = if (v > min) theme.text else theme.muted, modifier = Modifier.semantics { contentDescription = "Less $label" })
+            Icon(Ph.Minus, "Less $label")
         }
         BoxWithConstraints(Modifier.weight(1f).height(48.dp)) {
             val density = LocalDensity.current
@@ -335,7 +331,7 @@ private fun StepSlider(
             ) { Text(display(v), color = thumbText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) }
         }
         IconButton(onClick = { change(snap(v + step)) }, enabled = v < max) {
-            Text("+", fontSize = 24.sp, color = if (v < max) theme.text else theme.muted, modifier = Modifier.semantics { contentDescription = "More $label" })
+            Icon(Ph.Plus, "More $label")
         }
     }
 }
@@ -405,7 +401,7 @@ private fun Swatch(c: Int, on: Boolean, onClick: () -> Unit) {
             .semantics { contentDescription = "Colour"; selected = on }
             .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { if (on) Icon(Icons.Filled.Check, null, tint = if (col.luminance() > 0.6f) Color(0xFF1B1B1F) else Color.White, modifier = Modifier.size(20.dp)) }
+    ) { if (on) Icon(Ph.Check, null, tint = if (col.luminance() > 0.6f) Color(0xFF1B1B1F) else Color.White, modifier = Modifier.size(20.dp)) }
 }
 
 /** Hue bar plus a saturation / brightness square. */
@@ -482,7 +478,7 @@ fun CategoryEditor(onClose: () -> Unit) {
                             value = c.name, onValueChange = { v -> draft = draft.toMutableList().also { it[i] = c.copy(name = v.take(28)) } },
                             singleLine = true, placeholder = { Text("Name") }, modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = { draft = draft.filterIndexed { j, _ -> j != i }; picking = null }) { Icon(Icons.Filled.Delete, "Delete category") }
+                        IconButton(onClick = { draft = draft.filterIndexed { j, _ -> j != i }; picking = null }) { Icon(Ph.Trash, "Delete category") }
                     }
                     if (picking == i) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -499,7 +495,7 @@ fun CategoryEditor(onClose: () -> Unit) {
                     }
                 }
                 TextButton(onClick = { draft = draft + Category(Categories.freeColour().let { f -> Palette.all.firstOrNull { p -> draft.none { rgbOf(it.color) == rgbOf(p) } && p != 0xFFFFFFFF.toInt() } ?: f }, "") }) {
-                    Text("+ Add category")
+                    Icon(Ph.Plus, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add category")
                 }
             }
         },

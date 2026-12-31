@@ -50,7 +50,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-enum class PanelTab { CONTENTS, BOOKMARKS, NOTES, SEARCH, PAGES }
+/** What fills the reader: the page itself, or one of the full views. */
+enum class FullView { PAGE, CONTENTS, NOTES, SEARCH }
 
 /**
  * State and actions for one open document. Owns the [ReaderView], the MuPDF document and the ink.
@@ -76,8 +77,9 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     var pageCount by mutableIntStateOf(0)
         private set
     var chromeVisible by mutableStateOf(true)
-    var panelOpen by mutableStateOf(false)
-    var panelTab by mutableStateOf(PanelTab.CONTENTS)
+    var fullView by mutableStateOf(FullView.PAGE)
+    /** The page slider, opened from the page number in the title. */
+    var sliderOpen by mutableStateOf(false)
 
     var tools by mutableStateOf(Prefs.loadTools(context))
         private set
@@ -133,7 +135,6 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     // Tool wheel at the pen tip (view pixels); null = closed.
     var wheelAt by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
 
-    /** Notes and the page side by side. */
     /** The notes dock at the bottom of the page: open or fully closed, and Half or Tall. */
     var notesWorkspace by mutableStateOf(false)
     var notesTall by mutableStateOf(false)
@@ -141,7 +142,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     /** Opens the notes dock on a mark you tapped on the page, with its card selected. */
     fun openNotesFor(id: String) {
         val h = highlights.firstOrNull { it.id == id } ?: return
-        panelOpen = false
+        fullView = FullView.PAGE
         notesWorkspace = true
         activeHighlightId = h.id
         view.activeHighlightId = h.id
@@ -283,7 +284,10 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
         wheelAt = androidx.compose.ui.geometry.Offset(x, y)
     }
 
-    override fun onCenterTap() { chromeVisible = !chromeVisible }
+    override fun onCenterTap() {
+        // A tap first closes the page slider; otherwise it hides the bars and handles, or brings them back.
+        if (sliderOpen) sliderOpen = false else chromeVisible = !chromeVisible
+    }
 
     override fun onInkChanged() {
         refreshUndo()
@@ -646,8 +650,7 @@ class ReaderController(private val context: Context, initial: BookEntry) : Reade
     fun searchFor(text: String) {
         view.clearSelection()
         searchQuery = text.take(80)
-        panelTab = PanelTab.SEARCH
-        panelOpen = true
+        fullView = FullView.SEARCH
         runSearch()
     }
 

@@ -132,11 +132,16 @@ data class PageTint(val bg: Int, val fg: Int) {
         return ColorMatrixColorFilter(ColorMatrix(m))
     }
 
-    /** Maps an ink colour the same way the page is mapped, so ink stays legible. */
+    /**
+     * An ink or category colour for this page. On a dark page the lightness flips when the colour would sink
+     * into it, but the hue stays: yellow remains yellow and black ink turns white.
+     */
     fun map(c: Int): Int {
-        fun ch(v: Int, b: Int, f: Int) = (f + (b - f) * v / 255f).toInt().coerceIn(0, 255)
-        return Color.argb(Color.alpha(c), ch(Color.red(c), Color.red(bg), Color.red(fg)),
-            ch(Color.green(c), Color.green(bg), Color.green(fg)), ch(Color.blue(c), Color.blue(bg), Color.blue(fg)))
+        if (!dark) return Color.argb(Color.alpha(c), Color.red(c) * Color.red(bg) / 255, Color.green(c) * Color.green(bg) / 255, Color.blue(c) * Color.blue(bg) / 255)
+        val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+        val hi = maxOf(r, g, b); val lo = minOf(r, g, b)
+        val lift = if (hi + lo < 255) 255 - hi - lo else 0   // mirrors the lightness, which keeps the hue
+        return Color.argb(Color.alpha(c), r + lift, g + lift, b + lift)
     }
 }
 
@@ -229,6 +234,8 @@ class ReaderView(context: Context) : View(context) {
     private val baseCache = object : LruCache<Int, Bitmap>(maxCacheKb) {
         override fun sizeOf(key: Int, value: Bitmap) = value.byteCount / 1024
     }
+    /** Pages whose picture has the wrong size since the bars changed; shown stretched until the new one is ready. */
+    private val staleBase = HashSet<Int>()
     private val pendingBase = HashSet<Int>()
     @Volatile private var wanted: Set<Int> = emptySet()
 
@@ -240,6 +247,9 @@ class ReaderView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val pageGap = 10f * density
     private val pageMargin = 6f * density
+
+    /** What the bars around the page cover, in px: pages are laid out in the space between them. */
+    private var padL = 0f; private var padT = 0f; private var padR = 0f; private var padB = 0f
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val pageOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x29FFFFFF }
     private val placeholderPaint = Paint().apply { color = Color.WHITE }
@@ -328,6 +338,29 @@ class ReaderView(context: Context) : View(context) {
         goToPage(pendingStartPage)
     }
 
+    /**
+     * The space taken by the bars at each edge. While zoomed in, what you look at stays exactly where it is;
+     * otherwise the page fits itself into the new space.
+     */
+    fun setBars(left: Float, top: Float, right: Float, bottom: Float) {
+        if (left == padL && top == padT && right == padR && bottom == padB) return
+        val p = cur
+        val zoomed = zoom > 1.05f && p in pageRects.indices && width > 0
+        val cx = width / 2f; val cy = height / 2f
+        val px = if (zoomed) toPageX(p, cx) else 0f
+        val py = if (zoomed) toPageY(p, cy) else 0f
+        val shownScale = if (zoomed) scales[p] * zoom else 0f
+        padL = left; padT = top; padR = right; padB = bottom
+        if (!zoomed) { stopMotion(); relayout(keepAnchor = true); return }
+        stopMotion()
+        relayout(keepAnchor = false)
+        zoom = (shownScale / scales[p]).coerceIn(1f, 8f)
+        offX = (pageRects[p].left + (px - boxes[p].x0) * scales[p]) * zoom - cx
+        offY = (pageRects[p].top + (py - boxes[p].y0) * scales[p]) * zoom - cy
+        clampAll(false)
+        viewChanged()
+    }
+
     /** Called after background page measuring or an EPUB re-flow. */
     fun updateBoxes(newBoxes: Array<PageBox>, goTo: Int? = null, contentChanged: Boolean = false) {
         val anchor = captureAnchor()
@@ -357,7 +390,7 @@ class ReaderView(context: Context) : View(context) {
         val tx: Float; val ty: Float
         if (continuous) {
             tx = offX
-            ty = pageRects[p].top * zoom - pageGap
+            ty = pageRects[p].top * zoom - pageGap - padT
         } else {
             tx = boundsXMin(p); ty = 0f
             setCurrent(p)
@@ -370,7 +403,7 @@ class ReaderView(context: Context) : View(context) {
 
     private fun scrollByScreen(dir: Int) {
         stopMotion()
-        animateTo(offX, (offY + dir * height * 0.9f).coerceIn(0f, max(0f, contentH * zoom - height)))
+        animateTo(offX, (offY + dir * (height - padT - padB) * 0.9f).coerceIn(0f, max(0f, contentH * zoom - height)))
     }
 
     fun setSearchHits(hits: Map<Int, List<FloatArray>>, active: Pair<Int, List<FloatArray>>?) {
@@ -404,7 +437,8 @@ class ReaderView(context: Context) : View(context) {
         val cy = r.top + (minY - b.y0) * s
         val cx = r.left + ((minX + maxX) / 2 - b.x0) * s
         stopMotion()
-        val anchorY = if (bottomObstruction > 0f) min(height * 0.3f, (height - bottomObstruction) * 0.35f) else height * 0.3f
+        val free = height - padT - max(padB, bottomObstruction)
+        val anchorY = padT + free * (if (bottomObstruction > 0f) 0.35f else 0.3f)
         if (continuous) {
             offY = cy * zoom - anchorY
             if (zoom > 1f) offX = cx * zoom - width / 2f
@@ -431,25 +465,26 @@ class ReaderView(context: Context) : View(context) {
         val sc = FloatArray(n)
         if (continuous) {
             // Fit width, but keep a comfortable maximum width on very wide screens.
-            val avail = min(w - 2 * pageMargin, max(h * 0.95f, w * 0.62f).coerceAtMost(w - 2 * pageMargin))
-            var y = pageGap
+            val room = w - padL - padR - 2 * pageMargin
+            val avail = min(room, max(h * 0.95f, w * 0.62f))
+            var y = pageGap + padT
             for (i in 0 until n) {
                 val b = boxes[i]
                 val s = avail / b.w
                 val pw = b.w * s; val ph = b.h * s
-                val left = (w - pw) / 2f
+                val left = padL + (w - padL - padR - pw) / 2f
                 rects[i].set(left, y, left + pw, y + ph)
                 sc[i] = s
                 y += ph + pageGap
             }
-            contentW = w; contentH = y
+            contentW = w; contentH = y + padB
         } else {
             for (i in 0 until n) {
                 val b = boxes[i]
-                val s = min((w - 2 * pageMargin) / b.w, (h - 2 * pageMargin) / b.h)
+                val s = min((w - padL - padR - 2 * pageMargin) / b.w, (h - padT - padB - 2 * pageMargin) / b.h).coerceAtLeast(0.01f)
                 val pw = b.w * s; val ph = b.h * s
-                val left = i * w + (w - pw) / 2f
-                val top = (h - ph) / 2f
+                val left = i * w + padL + (w - padL - padR - pw) / 2f
+                val top = padT + (h - padT - padB - ph) / 2f
                 rects[i].set(left, top, left + pw, top + ph)
                 sc[i] = s
             }
@@ -459,7 +494,10 @@ class ReaderView(context: Context) : View(context) {
         val old = pageRects
         for (k in baseCache.snapshot().keys) {
             val o = old.getOrNull(k); val r = rects.getOrNull(k)
-            if (o == null || r == null || abs(o.width() - r.width()) > 0.5f || abs(o.height() - r.height()) > 0.5f) baseCache.remove(k)
+            when {
+                o == null || r == null || abs(o.width() * r.height() - r.width() * o.height()) > 0.01f * o.width() * r.height() -> { baseCache.remove(k); staleBase -= k }
+                abs(o.width() - r.width()) > 0.5f || abs(o.height() - r.height()) > 0.5f -> staleBase += k
+            }
         }
         pageRects = rects
         scales = sc
@@ -600,6 +638,7 @@ class ReaderView(context: Context) : View(context) {
 
     private fun clearCaches() {
         baseCache.evictAll()
+        staleBase.clear()
         pendingBase.clear()
         clearTiles()
         layoutGen++
@@ -611,7 +650,7 @@ class ReaderView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        // The themed background is drawn by the UI behind this (transparent) view.
+        // The background is drawn by the UI behind this (transparent) view.
         if (pageRects.isEmpty()) return
         val vis = visiblePages()
         val want = HashSet<Int>()
@@ -632,7 +671,7 @@ class ReaderView(context: Context) : View(context) {
             canvas.drawRect(sr.left + density, sr.top + 2 * density, sr.right + density, sr.bottom + 2 * density, shadowPaint)
             if (darkPages) canvas.drawRect(sr, pageOutlinePaint)
             val bmp = baseCache.get(i)
-            if (bmp != null && !bmp.isRecycled) canvas.drawBitmap(bmp, null, sr, bitmapPaint)
+            if (bmp != null && !bmp.isRecycled) { canvas.drawBitmap(bmp, null, sr, bitmapPaint); if (i in staleBase) requestBase(i) }
             else { canvas.drawRect(sr, placeholderPaint); requestBase(i) }
 
             tiles[i]?.let { t ->
@@ -758,7 +797,7 @@ class ReaderView(context: Context) : View(context) {
     private fun requestBase(i: Int) {
         val d = doc ?: return
         val sc = scope ?: return
-        if (i !in pageRects.indices || baseCache.get(i) != null || !pendingBase.add(i)) return
+        if (i !in pageRects.indices || (baseCache.get(i) != null && i !in staleBase) || !pendingBase.add(i)) return
         val r = pageRects[i]
         // Render at screen resolution for zoom 1, capped to keep memory sane.
         var s = scales[i]
@@ -775,6 +814,7 @@ class ReaderView(context: Context) : View(context) {
             pendingBase.remove(i)
             if (bmp != null && gen == layoutGen) {
                 baseCache.put(i, bmp)
+                staleBase -= i
                 invalidate()
             }
         }
@@ -1485,7 +1525,7 @@ class ReaderView(context: Context) : View(context) {
         textHlPaint.blendMode = if (darkPages) BlendMode.SCREEN else BlendMode.MULTIPLY
         for (h in list) {
             textHlPaint.color = displayColor(h.color)
-            textHlPaint.alpha = 140
+            textHlPaint.alpha = if (darkPages) 100 else 140
             for (q in h.quads) canvas.drawPath(quadPath(q), textHlPaint)
             if (h.hasNote) {
                 val q = h.quads.lastOrNull() ?: continue

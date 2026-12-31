@@ -120,12 +120,11 @@ fun CropEditor(ctrl: ReaderController, onClose: (previous: Map<Int, FloatArray>?
         message = "Copied to $n $label"
     }
 
-    Box(Modifier.fillMaxSize()) {
-        ThemedBackground(theme)
+    Box(Modifier.fillMaxSize().background(theme.ground)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // ---------------- header
             Row(
-                Modifier.fillMaxWidth().background(theme.bar).padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().background(theme.sheet).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = { onClose(null, 0) }) { Text("Cancel", color = theme.muted) }
@@ -171,12 +170,12 @@ fun CropEditor(ctrl: ReaderController, onClose: (previous: Map<Int, FloatArray>?
                         a[idx] = (a[idx] + d).coerceIn(0f, CropDraft.MAX)
                         set(sel, CropDraft(a[0], a[1], a[2], a[3], CropSrc.OWN))
                     }
-                    Row(mod.clip(RoundedCornerShape(22.dp)).background(theme.bar).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(mod.clip(RoundedCornerShape(22.dp)).background(theme.sheet).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(name, style = MaterialTheme.typography.labelLarge, color = theme.text)
                         Text(" ${(v * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = theme.muted, modifier = Modifier.weight(1f))
-                        SmallRound("−", "Crop less from the ${name.lowercase()}") { change(-0.01f) }
+                        RoundIcon(Ph.Minus, "Crop less from the ${name.lowercase()}") { change(-0.01f) }
                         Spacer(Modifier.width(2.dp))
-                        SmallRound("+", "Crop more from the ${name.lowercase()}") { change(0.01f) }
+                        RoundIcon(Ph.Plus, "Crop more from the ${name.lowercase()}") { change(0.01f) }
                     }
                 }
                 if (wide) {
@@ -350,17 +349,6 @@ private fun CropThumb(ctrl: ReaderController, page: Int, crop: CropDraft?, selec
         Text("${page + 1}", style = MaterialTheme.typography.labelMedium, color = theme.text,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
     }
-}
-
-@Composable
-private fun SmallRound(text: String, label: String, onClick: () -> Unit) {
-    val theme = LocalAppTheme.current
-    Box(
-        Modifier.size(36.dp).clip(CircleShape).background(theme.soft)
-            .semantics { contentDescription = label }
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = MaterialTheme.typography.titleMedium, color = theme.onSoft) }
 }
 
 @Composable

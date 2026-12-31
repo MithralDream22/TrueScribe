@@ -2,10 +2,9 @@ package app.margin.reader.ui
 
 import android.app.Activity
 import android.content.Context
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -15,196 +14,142 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import app.margin.reader.reader.PageTint
-import kotlin.random.Random
 
-enum class ThemeMode { LIGHT, DARK, OLED }
-enum class PageMode(val label: String) { AUTO("Auto"), WHITE("White"), BLACK("Black") }
-enum class ToolbarStyle { DOCKED, FLOATING }
+enum class AppMode(val label: String) { AUTO("Automatic"), LIGHT("Light"), DARK("Dark") }
+
+/** The page is a choice of its own: it stays white in dark mode unless the reader picks another colour. */
+enum class PageMode(val label: String, val paper: Color, val ink: Color) {
+    WHITE("White", Color.White, Color(0xFF16181C)),
+    CREAM("Cream", Color(0xFFF7EFDC), Color(0xFF2B2518)),
+    BLACK("Black", Color.Black, Color(0xFFE6E6E6)),
+}
+
+/** Where the writing tools sit. */
+enum class ToolSide(val label: String) { TOP("Top"), LEFT("Left"), RIGHT("Right") }
 
 /**
- * One app theme. [bar] is the (opaque) colour of top bars, ribbons and the rail; [sheet] is
- * the colour of panels and sheets; [soft]/[onSoft] is the selected-tool pill.
+ * The app's plain colours. [ground] lies behind everything (and under Android's own bar), [sheet] is
+ * the colour of bars, cards and sheets, [field] fills controls on a sheet, [soft]/[onSoft] mark a selection.
  */
 @Immutable
 data class AppTheme(
-    val id: String,
-    val name: String,
-    val mode: ThemeMode,
-    val gradient: List<Color>,
-    val bar: Color,
+    val isDark: Boolean,
+    val ground: Color,
     val sheet: Color,
     val field: Color,
     val line: Color,
     val text: Color,
     val muted: Color,
     val accent: Color,
+    val onAccent: Color,
     val soft: Color,
     val onSoft: Color,
-    val page: Color,
-    val pageText: Color,
-    val stars: List<Color>,
-    val starDim: Float = 1f,
-) {
-    val isDark: Boolean get() = mode != ThemeMode.LIGHT
-    val onAccent: Color get() = if (accent.luminance() > 0.45f) Color(0xFF1B1B1F) else Color.White
-    val bookmark: Color get() = if (isDark) Color(0xFFFFB59E) else Color(0xFFE4572E)
-}
+    val bookmark: Color,
+)
 
 object Themes {
-    private fun c(v: Long) = Color(v)
-
-    val all: List<AppTheme> = listOf(
-        // ---------------------------------------------------------------- light
-        AppTheme("peach", "Peach Dawn", ThemeMode.LIGHT, listOf(c(0xFFFDE7DA), c(0xFFF9DCE8), c(0xFFE6E0F8)),
-            bar = c(0xFFFFFAF7), sheet = c(0xFFFFFBF9), field = c(0x73F2D6DE), line = c(0x2450323C),
-            text = c(0xFF2B2230), muted = c(0xFF6B5A63), accent = c(0xFFB8475E), soft = c(0xFFF6D0D9), onSoft = c(0xFF4F1626),
-            page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFF3BE96))),
-        AppTheme("mint", "Mint Breeze", ThemeMode.LIGHT, listOf(c(0xFFDCF4EA), c(0xFFE0EEF9), c(0xFFECE6F8)),
-            bar = c(0xFFF9FFFC), sheet = c(0xFFFAFFFD), field = c(0x66BEE4D6), line = c(0x241E463C),
-            text = c(0xFF1F2E2B), muted = c(0xFF51645F), accent = c(0xFF2A7565), soft = c(0xFFC9EBDF), onSoft = c(0xFF0C362D),
-            page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFAEE0CF))),
-        AppTheme("lilac", "Lilac Cloud", ThemeMode.LIGHT, listOf(c(0xFFECE3FB), c(0xFFF7E2F0), c(0xFFFFF0DA)),
-            bar = c(0xFFFDFAFF), sheet = c(0xFFFDFBFF), field = c(0x6BD6CAF5), line = c(0x2432285A),
-            text = c(0xFF2A2540), muted = c(0xFF5F5976), accent = c(0xFF6550B0), soft = c(0xFFDFD6F9), onSoft = c(0xFF271A60),
-            page = Color.White, pageText = c(0xFF2A2A2A), stars = listOf(Color.White, c(0xFFF3D29B))),
-
-        // ---------------------------------------------------------------- dark: clear multi-hue gradients, lighter bars
-        AppTheme("midnight", "Midnight Lilac", ThemeMode.DARK, listOf(c(0xFF1B2A5E), c(0xFF43307F), c(0xFF7E3A80)),
-            bar = c(0xFF5D51A3), sheet = c(0xFF3A3074), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
-            text = c(0xFFF7F4FF), muted = c(0xFFDCD4F6), accent = c(0xFFFFB8E4), soft = c(0xFFA94E94), onSoft = Color.White,
-            page = c(0xFF33304A), pageText = c(0xFFF0EDF9), stars = listOf(Color.White, c(0xFFFFC9EC))),
-        AppTheme("deepsea", "Deep Sea", ThemeMode.DARK, listOf(c(0xFF0D2D5C), c(0xFF126E8C), c(0xFF1F9478)),
-            bar = c(0xFF227494), sheet = c(0xFF104668), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
-            text = c(0xFFF0FCFD), muted = c(0xFFC4EBEF), accent = c(0xFFA6F5DF), soft = c(0xFF4CC6B4), onSoft = c(0xFF04302B),
-            page = c(0xFF233C4B), pageText = c(0xFFE6F2F5), stars = listOf(Color.White, c(0xFFBFFFF0))),
-        AppTheme("plum", "Plum Dusk", ThemeMode.DARK, listOf(c(0xFF3C1E52), c(0xFF7D2C60), c(0xFFB35A4C)),
-            bar = c(0xFF87406B), sheet = c(0xFF56244C), field = c(0x21FFFFFF), line = c(0x3DFFFFFF),
-            text = c(0xFFFFF4F6), muted = c(0xFFF6D3DD), accent = c(0xFFFFD6A8), soft = c(0xFFF0A07E), onSoft = c(0xFF3D1408),
-            page = c(0xFF3E2F3B), pageText = c(0xFFF5E9EE), stars = listOf(Color.White, c(0xFFFFDDBE))),
-
-        // ---------------------------------------------------------------- true black (OLED)
-        AppTheme("oled-lilac", "Black Lilac", ThemeMode.OLED, emptyList(),
-            bar = Color.Black, sheet = Color.Black, field = c(0x14FFFFFF), line = c(0x24FFFFFF),
-            text = c(0xFFEDEDED), muted = c(0xFFA3A0AD), accent = c(0xFFC3B1FF), soft = c(0xFF231C3D), onSoft = c(0xFFE6DEFF),
-            page = Color.Black, pageText = c(0xFFDADADA), stars = listOf(c(0xFF9C88E8), Color.White), starDim = 0.55f),
-        AppTheme("oled-lagoon", "Black Lagoon", ThemeMode.OLED, emptyList(),
-            bar = Color.Black, sheet = Color.Black, field = c(0x14FFFFFF), line = c(0x24FFFFFF),
-            text = c(0xFFEDEDED), muted = c(0xFF9FAAAB), accent = c(0xFF6FE3E6), soft = c(0xFF0F2D30), onSoft = c(0xFFD2F8F9),
-            page = Color.Black, pageText = c(0xFFDADADA), stars = listOf(c(0xFF4FC3C7), Color.White), starDim = 0.55f),
-        AppTheme("oled-ember", "Black Ember", ThemeMode.OLED, emptyList(),
-            bar = Color.Black, sheet = Color.Black, field = c(0x14FFFFFF), line = c(0x24FFFFFF),
-            text = c(0xFFEDEDED), muted = c(0xFFADA49F), accent = c(0xFFFFB08A), soft = c(0xFF331C12), onSoft = c(0xFFFFE4D6),
-            page = Color.Black, pageText = c(0xFFDADADA), stars = listOf(c(0xFFE88E62), Color.White), starDim = 0.55f),
+    val Light = AppTheme(
+        isDark = false,
+        ground = Color(0xFFF1F2F4), sheet = Color.White, field = Color(0xFFF1F2F4), line = Color(0xFFDADDE3),
+        text = Color(0xFF16181C), muted = Color(0xFF555A63),
+        accent = Color(0xFF1D5BB8), onAccent = Color.White, soft = Color(0xFFE1EBFA), onSoft = Color(0xFF123F85),
+        bookmark = Color(0xFFD13B1E),
     )
-
-    fun byId(id: String): AppTheme = all.firstOrNull { it.id == id } ?: all[0]
+    val Dark = AppTheme(
+        isDark = true,
+        ground = Color(0xFF111215), sheet = Color(0xFF1E2024), field = Color(0xFF2B2E34), line = Color(0xFF383B42),
+        text = Color(0xFFF2F3F5), muted = Color(0xFFB7BBC3),
+        accent = Color(0xFFA3C6FF), onAccent = Color(0xFF111215), soft = Color(0xFF2A3A54), onSoft = Color(0xFFD5E5FF),
+        bookmark = Color(0xFFFF9B80),
+    )
 }
 
-/** User's appearance choices; observable by Compose, persisted in SharedPreferences. */
+/** The reader's display choices; observable by Compose, kept in SharedPreferences. */
 object Appearance {
-    var lightId by mutableStateOf("peach")
-    var darkId by mutableStateOf("midnight")
-    var fixedId by mutableStateOf("peach")
-    var followSystem by mutableStateOf(true)
-    var pageMode by mutableStateOf(PageMode.AUTO)
-    var toolbar by mutableStateOf(ToolbarStyle.DOCKED)
-    var railOnRight by mutableStateOf(false)
+    var mode by mutableStateOf(AppMode.AUTO)
+        private set
+    var page by mutableStateOf(PageMode.WHITE)
+        private set
+    var toolSide by mutableStateOf(ToolSide.TOP)
+        private set
+    var toolsFolded by mutableStateOf(false)
+        private set
+    var barFolded by mutableStateOf(false)
+        private set
 
     private fun sp(c: Context) = c.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    private inline fun <reified T : Enum<T>> read(v: String?, d: T): T = enumValues<T>().firstOrNull { it.name == v } ?: d
 
     fun init(c: Context) {
         val p = sp(c)
-        lightId = p.getString("light", lightId) ?: lightId
-        darkId = p.getString("dark", darkId) ?: darkId
-        fixedId = p.getString("fixed", fixedId) ?: fixedId
-        followSystem = p.getBoolean("follow", true)
-        pageMode = runCatching { PageMode.valueOf(p.getString("page", "AUTO")!!) }.getOrDefault(PageMode.AUTO)
-        toolbar = runCatching { ToolbarStyle.valueOf(p.getString("toolbar", "DOCKED")!!) }.getOrDefault(ToolbarStyle.DOCKED)
-        railOnRight = p.getBoolean("railRight", false)
+        mode = read(p.getString("mode", null), AppMode.AUTO)
+        // "page" held the choice of the themed versions, whose automatic setting darkened pages; everyone starts white again.
+        page = read(p.getString("paper", null), PageMode.WHITE)
+        toolSide = read(p.getString("toolSide", null), ToolSide.TOP)
+        toolsFolded = p.getBoolean("toolsFolded", false)
+        barFolded = p.getBoolean("barFolded", false)
     }
 
     private fun save(c: Context) {
-        sp(c).edit()
-            .putString("light", lightId).putString("dark", darkId).putString("fixed", fixedId)
-            .putBoolean("follow", followSystem).putString("page", pageMode.name)
-            .putString("toolbar", toolbar.name).putBoolean("railRight", railOnRight)
-            .apply()
+        sp(c).edit().putString("mode", mode.name).putString("paper", page.name).putString("toolSide", toolSide.name)
+            .putBoolean("toolsFolded", toolsFolded).putBoolean("barFolded", barFolded).apply()
     }
 
-    fun active(systemDark: Boolean): AppTheme =
-        Themes.byId(if (followSystem) (if (systemDark) darkId else lightId) else fixedId)
-
-    /** Picking a theme also makes it the day (light) or night (dark/OLED) half of the system pairing. */
-    fun pick(c: Context, t: AppTheme) {
-        if (t.mode == ThemeMode.LIGHT) lightId = t.id else darkId = t.id
-        fixedId = t.id
-        save(c)
+    fun active(systemDark: Boolean): AppTheme = when (mode) {
+        AppMode.AUTO -> if (systemDark) Themes.Dark else Themes.Light
+        AppMode.LIGHT -> Themes.Light
+        AppMode.DARK -> Themes.Dark
     }
 
-    fun setFollow(c: Context, v: Boolean) { followSystem = v; save(c) }
-    fun setPage(c: Context, m: PageMode) { pageMode = m; save(c) }
-    fun setToolbar(c: Context, s: ToolbarStyle) { toolbar = s; save(c) }
-    fun flipRail(c: Context) { railOnRight = !railOnRight; save(c) }
+    fun setMode(c: Context, m: AppMode) { mode = m; save(c) }
+    fun setPage(c: Context, m: PageMode) { page = m; save(c) }
+    /** Moving the tools also unfolds them, so the choice is visible at once. */
+    fun moveTools(c: Context, s: ToolSide) { toolSide = s; toolsFolded = false; save(c) }
+    fun foldTools(c: Context, folded: Boolean) { toolsFolded = folded; save(c) }
+    fun foldBar(c: Context, folded: Boolean) { barFolded = folded; save(c) }
 }
 
-/** How pages are tinted for a theme + page colour setting; null = normal white rendering. */
-fun pageTintFor(theme: AppTheme, mode: PageMode): PageTint? = when (mode) {
-    PageMode.WHITE -> null
-    PageMode.BLACK -> PageTint(0xFF000000.toInt(), 0xFFE2E2E2.toInt())
-    PageMode.AUTO -> if (theme.mode == ThemeMode.LIGHT) null else PageTint(theme.page.toArgb(), theme.pageText.toArgb())
-}
+/** How pages are tinted; null = the document's own colours on white. */
+fun pageTintFor(mode: PageMode): PageTint? =
+    if (mode == PageMode.WHITE) null else PageTint(mode.paper.toArgb(), mode.ink.toArgb())
 
-/** The page colour a mini preview should show. */
-fun pagePreviewColors(theme: AppTheme, mode: PageMode): Pair<Color, Color> = when (mode) {
-    PageMode.WHITE -> Color.White to Color(0xFF2A2A2A)
-    PageMode.BLACK -> Color.Black to Color(0xFFE2E2E2)
-    PageMode.AUTO -> theme.page to theme.pageText
-}
-
-val LocalAppTheme = staticCompositionLocalOf { Themes.all[0] }
+val LocalAppTheme = staticCompositionLocalOf { Themes.Light }
 
 private fun AppTheme.colorScheme(): ColorScheme {
-    val solidSheet = sheet.copy(alpha = 1f)
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = accent,
         onPrimary = onAccent,
         primaryContainer = soft,
         onPrimaryContainer = onSoft,
-        secondary = bookmark,
-        onSecondary = if (isDark) Color(0xFF3A0B00) else Color.White,
+        secondary = accent,
+        onSecondary = onAccent,
         secondaryContainer = soft,
         onSecondaryContainer = onSoft,
-        background = solidSheet,
+        background = ground,
         onBackground = text,
-        surface = solidSheet,
+        surface = sheet,
         onSurface = text,
-        surfaceVariant = field.compositeOver(solidSheet),
+        surfaceVariant = field,
         onSurfaceVariant = muted,
-        surfaceContainerLowest = solidSheet,
-        surfaceContainerLow = solidSheet,
-        surfaceContainer = solidSheet,
-        surfaceContainerHigh = field.compositeOver(solidSheet),
-        surfaceContainerHighest = field.compositeOver(field.compositeOver(solidSheet)),
+        surfaceTint = sheet,
+        surfaceContainerLowest = sheet,
+        surfaceContainerLow = sheet,
+        surfaceContainer = sheet,
+        surfaceContainerHigh = sheet,
+        surfaceContainerHighest = field,
         inverseSurface = text,
-        inverseOnSurface = solidSheet,
+        inverseOnSurface = sheet,
+        inversePrimary = if (isDark) Themes.Light.accent else Themes.Dark.accent,
         outline = muted,
-        outlineVariant = line.compositeOver(solidSheet),
+        outlineVariant = line,
     )
 }
 
@@ -221,60 +166,9 @@ fun MarginTheme(content: @Composable () -> Unit) {
         }
     }
     CompositionLocalProvider(LocalAppTheme provides theme) {
-        MaterialTheme(colorScheme = theme.colorScheme(), content = content)
-    }
-}
-
-// ====================================================================== gradient + stars
-
-private class Star(val x: Float, val y: Float, val size: Float, val alpha: Float, val color: Color, val sparkle: Boolean)
-
-private fun makeStars(theme: AppTheme, count: Int, big: Boolean): List<Star> {
-    val r = Random(theme.id.hashCode())
-    return List(count) { i ->
-        val sparkle = r.nextFloat() < 0.3f
-        val size = if (sparkle) (if (big) 7f + r.nextFloat() * 9f else 5f + r.nextFloat() * 5f)
-        else (if (big) 2f + r.nextFloat() * 3f else 1.5f + r.nextFloat() * 2f)
-        Star(
-            x = r.nextFloat() * 0.97f, y = r.nextFloat() * 0.97f, size = size,
-            alpha = (0.28f + r.nextFloat() * 0.4f) * theme.starDim,
-            color = theme.stars[i % theme.stars.size], sparkle = sparkle,
-        )
-    }
-}
-
-/**
- * The theme's backdrop: a soft diagonal gradient (or pure black for OLED) with a sparse scatter of
- * small dots and four-point sparkles. [mini] draws fewer, smaller stars for theme previews.
- */
-@Composable
-fun ThemedBackground(theme: AppTheme, modifier: Modifier = Modifier.fillMaxSize(), mini: Boolean = false) {
-    val stars = remember(theme.id, mini) { makeStars(theme, if (mini) 9 else 40, !mini) }
-    Canvas(modifier) {
-        if (theme.gradient.isEmpty()) {
-            drawRect(Color.Black)
-        } else {
-            drawRect(Brush.linearGradient(theme.gradient, start = Offset(0f, 0f), end = Offset(size.width * 0.45f, size.height)))
-        }
-        val path = Path()
-        for (s in stars) {
-            val cx = s.x * size.width
-            val cy = s.y * size.height
-            val rad = s.size.dp.toPx() / 2f
-            if (s.sparkle) {
-                val k = rad * 0.12f
-                path.reset()
-                path.moveTo(cx, cy - rad)
-                path.cubicTo(cx + k, cy - k, cx + k, cy - k, cx + rad, cy)
-                path.cubicTo(cx + k, cy + k, cx + k, cy + k, cx, cy + rad)
-                path.cubicTo(cx - k, cy + k, cx - k, cy + k, cx - rad, cy)
-                path.cubicTo(cx - k, cy - k, cx - k, cy - k, cx, cy - rad)
-                path.close()
-                drawPath(path, s.color.copy(alpha = s.alpha))
-            } else {
-                drawCircle(s.color.copy(alpha = s.alpha), rad, Offset(cx, cy))
-            }
+        MaterialTheme(colorScheme = theme.colorScheme()) {
+            // Screens paint their own ground, so text and icons need the theme's colour from here.
+            CompositionLocalProvider(LocalContentColor provides theme.text, content = content)
         }
     }
 }
-

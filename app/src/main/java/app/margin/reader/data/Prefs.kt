@@ -59,9 +59,6 @@ object Prefs {
     fun marginBadges(c: Context) = sp(c).getBoolean("marginBadges", true)
     fun setMarginBadges(c: Context, v: Boolean) = sp(c).edit().putBoolean("marginBadges", v).apply()
 
-    fun toolStrip(c: Context) = sp(c).getBoolean("toolStrip", true)
-    fun setToolStrip(c: Context, v: Boolean) = sp(c).edit().putBoolean("toolStrip", v).apply()
-
     fun citeStyle(c: Context) = CiteStyle.entries.firstOrNull { it.name == sp(c).getString("citeStyle", null) } ?: CiteStyle.MLA
     fun setCiteStyle(c: Context, v: CiteStyle) = sp(c).edit().putString("citeStyle", v.name).apply()
 

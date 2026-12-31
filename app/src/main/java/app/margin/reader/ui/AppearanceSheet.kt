@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,168 +18,137 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
-/**
- * Appearance: nine themes (light, dark, true black), the page colour (independent of the theme),
- * following the system's dark mode, and the toolbar style.
- */
+/** Text size of an EPUB: the current size and what to do with a new one. */
+class TextSize(val value: Float, val onChange: (Float) -> Unit)
+
+/** Display: the page colour, the text size of an EPUB, and light or dark for the app around the page. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppearanceSheet(onDismiss: () -> Unit) {
-    val theme = LocalAppTheme.current
-    val context = LocalContext.current
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+fun DisplaySheet(textSize: TextSize? = null, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = state,
-        containerColor = theme.sheet.copy(alpha = 1f),
-        contentColor = theme.text,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Column {
-                Text("Appearance", style = MaterialTheme.typography.titleLarge, color = theme.text)
-                Text("The page colour is set separately below.", style = MaterialTheme.typography.bodySmall, color = theme.muted)
-            }
-            ThemeGroup("Light", null, ThemeMode.LIGHT)
-            ThemeGroup("Dark", null, ThemeMode.DARK)
-            ThemeGroup("True black", "for OLED screens: black pixels stay off", ThemeMode.OLED)
-
-            // Page colour
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Page colour", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    Text(
-                        if (Appearance.pageMode == PageMode.AUTO) "Follows the theme" else "Stays ${Appearance.pageMode.label.lowercase()} in every theme",
-                        style = MaterialTheme.typography.bodySmall, color = theme.muted,
-                    )
-                }
-                Segmented(PageMode.entries.map { it.label }, PageMode.entries.indexOf(Appearance.pageMode)) { i ->
-                    Appearance.setPage(context, PageMode.entries[i])
-                }
-            }
-
-            // Follow system
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(theme.field)
-                    .clickable { Appearance.setFollow(context, !Appearance.followSystem) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Follow system dark mode", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    Text(
-                        if (Appearance.followSystem) "${Themes.byId(Appearance.lightId).name} by day, ${Themes.byId(Appearance.darkId).name} when your device is in dark mode"
-                        else "Always use ${Themes.byId(Appearance.fixedId).name}",
-                        style = MaterialTheme.typography.bodySmall, color = theme.muted,
-                    )
-                }
-                Switch(checked = Appearance.followSystem, onCheckedChange = { Appearance.setFollow(context, it) })
-            }
-
-            // Toolbar style
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Toolbar", style = MaterialTheme.typography.titleSmall, color = theme.text)
-                    Text("Docked under the top bar, or a rail you can move", style = MaterialTheme.typography.bodySmall, color = theme.muted)
-                }
-                Segmented(listOf("Docked", "Floating"), Appearance.toolbar.ordinal) { i ->
-                    Appearance.setToolbar(context, ToolbarStyle.entries[i])
-                }
-            }
-        }
-    }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LocalAppTheme.current.sheet,
+        contentColor = LocalAppTheme.current.text,
+        dragHandle = null,
+    ) { DisplayOptions(textSize, onDismiss) }
 }
 
 @Composable
-private fun ThemeGroup(title: String, hint: String?, mode: ThemeMode) {
+internal fun DisplayOptions(textSize: TextSize?, onDismiss: () -> Unit) {
     val theme = LocalAppTheme.current
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = theme.text)
-            if (hint != null) Text("  $hint", style = MaterialTheme.typography.bodySmall, color = theme.muted)
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Display", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onDismiss) { Icon(Ph.Close, "Close") }
         }
+        Heading("Page")
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Themes.all.filter { it.mode == mode }.forEach { t ->
-                val selected = t.id == theme.id
+            PageMode.entries.forEach { m ->
+                val on = m == Appearance.page
+                val shape = RoundedCornerShape(14.dp)
                 Column(
-                    Modifier.weight(1f)
-                        .semantics(mergeDescendants = true) { contentDescription = t.name; this.selected = selected }
-                        .clickable(role = Role.RadioButton) { Appearance.pick(context, t) },
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier.weight(1f).semantics(mergeDescendants = true) { selected = on }
+                        .clickable(role = Role.RadioButton) { Appearance.setPage(context, m) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ThemePreview(t, selected)
-                    Text(t.name, style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = theme.text)
+                    Box(
+                        Modifier.fillMaxWidth().height(72.dp).clip(shape).background(m.paper)
+                            .border(if (on) 3.dp else 1.dp, if (on) theme.accent else theme.line, shape),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Aa", fontFamily = FontFamily.Serif, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = m.ink) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (on) { Icon(Ph.Check, null, Modifier.size(18.dp), tint = theme.accent); Spacer(Modifier.width(4.dp)) }
+                        Text(m.label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (on) FontWeight.SemiBold else null)
+                    }
                 }
             }
         }
-    }
-}
-
-/** A miniature of the reader in theme [t]: backdrop with stars, a bar, and a page in the chosen page colour. */
-@Composable
-fun ThemePreview(t: AppTheme, selected: Boolean) {
-    val ring = LocalAppTheme.current.accent
-    val (page, pageText) = pagePreviewColors(t, Appearance.pageMode)
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        Modifier.fillMaxWidth().height(96.dp)
-            .border(if (selected) 3.dp else 1.dp, if (selected) ring else t.line, shape)
-            .clip(shape),
-    ) {
-        ThemedBackground(t, Modifier.fillMaxSize(), mini = true)
-        Box(Modifier.fillMaxWidth().height(14.dp).background(t.bar))
-        Box(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 3.dp).size(8.dp).background(t.accent, CircleShape))
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.48f).height(70.dp)
-                .background(page, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                .border(1.dp, if (page == Color.Black) Color(0x2EFFFFFF) else Color.Transparent, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.fillMaxWidth(0.7f).height(4.dp).background(pageText.copy(alpha = 0.5f), RoundedCornerShape(2.dp)))
-                Box(Modifier.fillMaxWidth().height(3.dp).background(pageText.copy(alpha = 0.28f), RoundedCornerShape(2.dp)))
-                Box(Modifier.fillMaxWidth(0.85f).height(3.dp).background(pageText.copy(alpha = 0.28f), RoundedCornerShape(2.dp)))
+        if (textSize != null) {
+            Heading("Text size")
+            // The document is laid out again for each size, so dragging only does it once you let go.
+            var draft by remember(textSize.value) { mutableFloatStateOf(textSize.value) }
+            fun set(v: Float) = textSize.onChange(v.coerceIn(6f, 24f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RoundIcon(Ph.Minus, "Smaller text") { set(textSize.value - 1f) }
+                Slider(
+                    value = draft, onValueChange = { draft = it.roundToInt().toFloat() }, onValueChangeFinished = { set(draft) },
+                    valueRange = 6f..24f, modifier = Modifier.weight(1f).semantics { contentDescription = "Text size ${draft.roundToInt()}" },
+                )
+                RoundIcon(Ph.Plus, "Larger text") { set(textSize.value + 1f) }
             }
         }
+        Heading("App")
+        Segmented(AppMode.entries.map { it.label }, Appearance.mode.ordinal, Modifier.fillMaxWidth()) { Appearance.setMode(context, AppMode.entries[it]) }
+        Text("The page keeps the colour you picked above, also in dark mode.", style = MaterialTheme.typography.bodyMedium, color = theme.muted)
     }
 }
 
-/** Small pill segmented control in the theme's colours. */
 @Composable
-fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun Heading(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+}
+
+/** A round button with an icon, for steps up and down. */
+@Composable
+internal fun RoundIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val theme = LocalAppTheme.current
-    Row(Modifier.clip(RoundedCornerShape(22.dp)).background(theme.field).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(theme.field).semantics { contentDescription = label }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.size(20.dp), tint = if (enabled) theme.text else theme.muted.copy(alpha = 0.4f)) }
+}
+
+/** Small segmented control in the app's colours. With a [modifier] that sets a width, the parts share it evenly. */
+@Composable
+fun Segmented(labels: List<String>, selected: Int, modifier: Modifier? = null, onSelect: (Int) -> Unit) {
+    val theme = LocalAppTheme.current
+    Row((modifier ?: Modifier).clip(RoundedCornerShape(14.dp)).background(theme.field).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
             Box(
-                Modifier.clip(RoundedCornerShape(18.dp))
+                (if (modifier != null) Modifier.weight(1f) else Modifier).clip(RoundedCornerShape(11.dp))
                     .background(if (on) theme.soft else Color.Transparent)
                     .semantics { this.selected = on }
                     .clickable(role = Role.RadioButton) { onSelect(i) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) theme.onSoft else theme.muted)
+                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.SemiBold else null, color = if (on) theme.onSoft else theme.text, maxLines = 1)
             }
         }
     }
